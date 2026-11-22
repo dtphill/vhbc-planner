@@ -37,10 +37,12 @@ Each page queue identifies its writes with a random client ID and an increasing 
 
 Preference requests have a 15-second client timeout. A timeout is treated as an unconfirmed result, never as proof that the server did not save it. The queue pauses until Retry saves is selected.
 
-## Validation checkpoint — 22 November 2026
+## Validation checkpoint — 23 November 2026
 
-The update is prepared on `feature/new-game-review-20261122`. Production and the main branch have not been updated.
+The complete `npm test` run passes: 248 tests, zero failures, including a fresh production build and the real compiled Worker with Miniflare D1. The suite covers nine database write-order scenarios, six scoped-statistics scenarios, 12 portable queue scenarios, 15 client scenarios, stable-batch rendering/count/escaping, and the transformed served client.
 
-Completed checks: 12 portable queue scenarios; 15 client scenarios with a minimal DOM fixture, including receipt validation and visible plan invalidation; stable-batch rendering/count/escaping checks; syntax checks of the transformed served client and affected modules. Six SQLite-backed scoped-statistics tests passed before the execution environment became unavailable.
+The Worker integration verifies matching applied and replayed receipts, rejects stale or mismatched writes, and confirms that duplicate retries leave a replacement confirmed plan and stored preferences untouched. New writes still invalidate the appropriate future plan. Authentication, active-catalogue checks and legacy clients remain covered.
 
-Still required before publishing: execute the nine database scenarios in `tests/preference-writes.test.mjs`; run the Worker API integration tests and build; inspect the desktop and phone layouts in a browser. Cloudflare access must be restored, and migration 0006 must be applied before the updated Worker is activated. None of those remaining steps has been reported as complete.
+An isolated HTTP fixture serves the actual built assets with 12 synthetic game offers and a 700 ms save delay. HTML, app, preference modules and review CSS return 200; receipts and exact 5-only and discrete 2-and-4 teaching counts are correct. All API routes terminate in the fixture, with no production database or secrets. Browser layout inspection was unavailable because the cloud browser cannot reach the execution session's localhost; this is not recorded as a visual pass.
+
+Migration 0006 must be applied before activating the updated Worker. Its additive receipt table does not alter existing ratings, attendance or play history.

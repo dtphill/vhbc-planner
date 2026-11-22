@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile,readdir} from 'node:fs/promises';
-import {createHash,randomBytes} from 'node:crypto';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {Miniflare,Log,LogLevel,convertV4MiniflareOptions} from 'miniflare';
 
 test('standing preferences bypass meeting resolution while preserving access, archive and invalidation rules',async()=>{
@@ -33,24 +33,40 @@ test('standing preferences bypass meeting resolution while preserving access, ar
     assert.equal(registration.response.status,200);
     cookie=registration.response.headers.getSetCookie().map(value=>value.split(';')[0]).join('; ');
     const userId=registration.data.user.id;
+    const clientId=randomUUID(),write=sequence=>({clientId,sequence});
+    function assertReceipt(result,sequence,status='applied'){
+      assert.equal(result.response.status,200,JSON.stringify(result.data));
+      assert.equal(result.data.ok,true);
+      assert.deepEqual(result.data.write,{clientId,sequence,status});
+    }
+    async function savedPreferenceState(){
+      return {
+        meetings:(await db.prepare('SELECT id,status,revision,plan_json,updated_at FROM meetings ORDER BY id').all()).results,
+        member:await db.prepare('SELECT priority_game_id FROM members WHERE user_id=?').bind(userId).first(),
+        ratings:(await db.prepare('SELECT game_id,value,updated_at FROM ratings WHERE user_id=? ORDER BY game_id').bind(userId).all()).results,
+        write:await db.prepare('SELECT sequence,payload_json,claim_token,updated_at FROM preference_writes WHERE user_id=? AND client_id=?').bind(userId,clientId).first(),
+      };
+    }
     for(const id of ['one','two','other','archived']){
       await db.prepare('INSERT INTO games(id,title,normalized_title,created_by,created_at,archived_at) VALUES (?,?,?,?,?,?)')
         .bind(id,id,id,userId,Date.now(),id==='archived'?1:null).run();
     }
     const first=await call('/api/rating',{gameId:'one',rating:'want'});
     assert.equal(first.response.status,200,JSON.stringify(first.data));
+    assert.equal(first.data.write,undefined,'Older clients can still save without ordered-write metadata');
     assert.deepEqual(first.data.affectedGameIds,['one']);
     assert.deepEqual(first.data.gameStats.map(game=>game.id),['one']);
     assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM meetings').first()).n,0,'Saving a standing rating must not create a meeting');
-    const initialPriority=await call('/api/priority',{gameId:'one'});
-    assert.equal(initialPriority.response.status,200,JSON.stringify(initialPriority.data));
+    const initialPriority=await call('/api/priority',{gameId:'one',write:write(1)});
+    assertReceipt(initialPriority,1);
     assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM meetings').first()).n,0,'Saving a priority must not create a meeting');
     for(const [date,status]of [['2099-01-01','open'],['2099-02-01','locked'],['2099-03-01','completed'],['2099-04-01','locked'],['2020-01-01','locked']]){
       await db.prepare('INSERT INTO meetings(id,status,revision,plan_json,updated_at) VALUES (?,?,7,?,1)').bind(date,status,'{"saved":true}').run();
     }
     await db.prepare('INSERT INTO meeting_exclusions(meeting_id,removed_at) VALUES (?,1)').bind('2099-04-01').run();
-    const switched=await call('/api/priority',{gameId:'two'});
-    assert.equal(switched.response.status,200);
+    const priorityBody={gameId:'two',write:write(2)};
+    const switched=await call('/api/priority',priorityBody);
+    assertReceipt(switched,2);
     assert.deepEqual(switched.data.affectedGameIds,['one','two']);
     assert.deepEqual(switched.data.gameStats.map(game=>game.id),['one','two']);
     for(const date of ['2099-01-01','2099-02-01']){
@@ -61,11 +77,30 @@ test('standing preferences bypass meeting resolution while preserving access, ar
       const row=await db.prepare('SELECT revision,plan_json FROM meetings WHERE id=?').bind(date).first();
       assert.deepEqual(row,{revision:7,plan_json:'{"saved":true}'});
     }
-    const passed=await call('/api/rating',{gameId:'two',rating:'pass'});
-    assert.equal(passed.response.status,200);
+    await db.prepare("UPDATE meetings SET status='locked',revision=9,plan_json=?,updated_at=2 WHERE id='2099-01-01'").bind('{"replacement":true}').run();
+    const beforePriorityRetry=await savedPreferenceState();
+    assertReceipt(await call('/api/priority',priorityBody),2,'replayed');
+    assert.deepEqual(await savedPreferenceState(),beforePriorityRetry,'Retrying a saved priority must preserve a subsequently confirmed plan and all saved preferences');
+    const passBody={gameId:'two',rating:'pass',write:write(3)};
+    const passed=await call('/api/rating',passBody);
+    assertReceipt(passed,3);
     assert.deepEqual(passed.data.gameStats,[{id:'two',thumbnail:null,interestCounts:{want:0,will:0}}]);
     assert.equal((await db.prepare('SELECT priority_game_id FROM members WHERE user_id=?').bind(userId).first()).priority_game_id,null);
-    const cleared=await call('/api/priority',{gameId:null});
+    assert.deepEqual(await db.prepare("SELECT status,revision,plan_json FROM meetings WHERE id='2099-01-01'").first(),{status:'open',revision:10,plan_json:null},'A new ordered rating still invalidates a confirmed future plan');
+    await db.prepare("UPDATE meetings SET status='locked',revision=11,plan_json=?,updated_at=3 WHERE id='2099-01-01'").bind('{"replacement":2}').run();
+    const beforeRatingRetry=await savedPreferenceState();
+    assertReceipt(await call('/api/rating',passBody),3,'replayed');
+    assert.deepEqual(await savedPreferenceState(),beforeRatingRetry,'Retrying a saved rating must not invalidate its replacement plan');
+    const stale=await call('/api/priority',priorityBody);
+    assert.equal(stale.response.status,409,JSON.stringify(stale.data));
+    assert.match(stale.data.error,/newer preference/i);
+    assert.deepEqual(await savedPreferenceState(),beforeRatingRetry,'A delayed older priority must not overwrite Pass or invalidate the replacement plan');
+    const conflicting=await call('/api/rating',{...passBody,rating:'want'});
+    assert.equal(conflicting.response.status,409,JSON.stringify(conflicting.data));
+    assert.match(conflicting.data.error,/different choice/i);
+    assert.deepEqual(await savedPreferenceState(),beforeRatingRetry,'Reusing a save identifier for a different rating must not mutate preferences or plans');
+    const cleared=await call('/api/priority',{gameId:null,write:write(4)});
+    assertReceipt(cleared,4);
     assert.deepEqual(cleared.data.affectedGameIds,[]);assert.deepEqual(cleared.data.gameStats,[]);
     assert.equal((await db.prepare('SELECT value FROM ratings WHERE user_id=? AND game_id=?').bind(userId,'one').first()).value,'want');
     assert.equal((await call('/api/rating',{gameId:'archived',rating:'want'})).response.status,404);

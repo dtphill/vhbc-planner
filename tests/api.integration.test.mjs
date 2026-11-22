@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {readFile,readdir} from 'node:fs/promises';
 import {randomBytes,createHash} from 'node:crypto';
 import {Miniflare,Log,LogLevel,convertV4MiniflareOptions} from 'miniflare';
 
@@ -9,8 +9,9 @@ test('Real Worker and D1: private accounts, saved preferences, allocation consen
   const mf=new Miniflare(convertV4MiniflareOptions({modules:true,scriptPath:'dist/worker.mjs',compatibilityDate:'2026-11-02',compatibilityFlags:['nodejs_compat'],cf:false,d1Databases:['DB'],bindings:{APP_URL:origin,BETTER_AUTH_SECRET:randomBytes(32).toString('hex')},log:new Log(LogLevel.ERROR)}));
   try {
     const db=await mf.getD1Database('DB');
-    for(const file of ['0001_auth.sql','0002_app.sql','0003_meeting_management.sql','0004_community_tools.sql']){
-      const sql=await readFile(new URL('../migrations/'+file,import.meta.url),'utf8');
+    const directory=new URL('../migrations/',import.meta.url);
+    for(const file of (await readdir(directory)).filter(name=>name.endsWith('.sql')).sort()){
+      const sql=await readFile(new URL(file,directory),'utf8');
       await db.batch(sql.replace(/^--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)));
     }
     let ownerCookie='',memberCookie='';
@@ -31,6 +32,7 @@ test('Real Worker and D1: private accounts, saved preferences, allocation consen
     assert.equal(signed.status,200,JSON.stringify(signed.value));assert.ok(signed.cookies.includes('vhbc.session_token'));
     ownerCookie=signed.cookies;
     let boot=await call('/api/bootstrap',{cookie:ownerCookie});
+    assert.equal(boot.status,200,JSON.stringify(boot.value));
     assert.equal(boot.value.user.role,'admin');assert.equal(boot.value.user.emailVerified,false);
     const ownerId=boot.value.user.id;
     assert.equal((await call('/api/register',{method:'POST',body:{token,email:'owner@example.test',name:'Owner',password}})).status,403);

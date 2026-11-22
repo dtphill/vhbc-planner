@@ -76,6 +76,6 @@ test('search source ranks before applying its limit and ignores obsolete truncat
  const source=await readFile(new URL('../src/bgg.mjs',import.meta.url),'utf8');
  assert.ok(source.includes('rankSearchResults(results, query).slice(0, MAX_RESULTS)'));
  assert.ok(!source.includes('if (results.length === MAX_RESULTS) break'));
- assert.ok(source.includes('"search:v2:" + term.toLowerCase()'));
+ assert.ok(source.includes('(includeExpansions ? "search:v3:expansions:" : "search:v2:") + term.toLowerCase()'));
  assert.ok(source.includes('redirect: "manual"'));
 });

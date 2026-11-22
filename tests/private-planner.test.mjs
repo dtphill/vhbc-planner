@@ -90,7 +90,10 @@ test('read-only database guard blocks mutations even inside the session delegate
   assert.throws(()=>db.exec('DELETE FROM games'));
   assert.throws(()=>db.batch([s.DB.prepare('SELECT 1')]));
   const hostile=async(request,env)=>{env.DB.prepare('DELETE FROM session').run();return null;};
-  assert.equal((await privateTestResponse(s.req(),s.env,{},hostile,NOW)).status,401);assert.equal(s.snapshot(),before);
+  const response=await privateTestResponse(s.req(),s.env,{},hostile,NOW);
+  assert.equal(response.status,503);
+  assert.equal((await response.json()).error,'Your sign-in could not be checked. Please try again. No meeting data has changed.');
+  assert.equal(s.snapshot(),before);
 });
 test('only current active attendees are allocated; withdrawn and disabled members are excluded',async()=>{
   const s=setup();s.member('e');s.member('f');
@@ -145,7 +148,7 @@ test('private page enforces organiser access independently of link visibility',a
 test('wrapper preserves unrelated routes, scheduler, policy and health fields',async()=>{
   const s=setup(), base={scheduled(){return 'unchanged';},async fetch(request){const path=new URL(request.url).pathname;return path==='/api/health'?Response.json({ok:true,catalogue:'1.4.0',tieBreakMethod:'meeting-seeded-order-v1'}):new Response('<html><head></head><body>Original planner</body></html>',{headers:{'Content-Type':'text/html','Content-Security-Policy':"script-src 'self'"}});}};
   const app=withPrivatePlanner(base,{javascript:'client',css:'css'});assert.equal(app.scheduled(), 'unchanged');
-  const health=await(await app.fetch(new Request(ORIGIN+'/api/health'),s.env,{})).json();assert.equal(health.catalogue,'1.4.0');assert.equal(health.privatePlanner,'1.4.1');
+  const health=await(await app.fetch(new Request(ORIGIN+'/api/health'),s.env,{})).json();assert.equal(health.catalogue,'1.4.0');assert.equal(health.privatePlanner,'1.4.2');
   const r=await app.fetch(new Request(ORIGIN+'/'),s.env,{});assert.equal(r.headers.get('Content-Security-Policy'),"script-src 'self'");const html=await r.text();assert.match(html,/Original planner/);assert.match(html,/private-planner\.js/);
 });
 test('private client has no publication, result-recording, localStorage or telemetry calls',async()=>{

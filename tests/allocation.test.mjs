@@ -269,8 +269,8 @@ test('twelve people and many interchangeable offers complete without duplicating
 
 test('empty input is safe and a larger automatic pool returns a clear limit instead of guessing', () => {
   assert.deepEqual(allocateTables(), {
-    tables: [], rotationPolicy:'personal-history-rotation-v1', unassignedMemberIds: [], warnings: [],
-    score: { seated: 0, priorityAndFairness: 0, priority:0, accommodation:0, rotation:0, desire: 0 }, feasiblePriorityMemberIds: [],
+    tables: [], rotationPolicy:'personal-history-rotation-v1', tableSizePolicy:'meeting-size-preferences-v1', unassignedMemberIds: [], warnings: [],
+    score: { seated: 0, priorityAndFairness: 0, priority:0, tableSizeMatches:0, accommodation:0, rotation:0, desire: 0 }, sizePreferences: [], feasiblePriorityMemberIds: [],
   });
   const result = allocateTables({ members: Array.from({ length: 13 }, (_, index) => member(`p${index}`, {})), games: [] });
   assert.equal(result.unassignedMemberIds.length, 13);
