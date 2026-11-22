@@ -1,0 +1,28 @@
+/* A stable batch of games, kept in place while preferences are saved. */
+#vhbc-monthly-planner .review-header{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:18px;padding-bottom:14px;border-bottom:1px solid var(--mq-ochre)}
+#vhbc-monthly-planner .review-header h2{margin:0 0 6px}
+#vhbc-monthly-planner .review-progress{display:flex;flex-wrap:wrap;gap:4px 16px;color:var(--mq-muted);font-size:13px}
+#vhbc-monthly-planner .review-header>button{flex-shrink:0;min-height:40px}
+#vhbc-monthly-planner .review-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px;align-items:stretch}
+#vhbc-monthly-planner .review-grid .review-card{display:flex;flex-direction:column;min-width:0;margin:0;padding:0 0 8px;border:0;border-bottom:1px solid var(--mq-line);background:transparent}
+#vhbc-monthly-planner .review-grid .review-card .vhbc-game-cover{flex:none;height:96px;min-height:96px;margin:0 0 8px;border-color:var(--mq-line)}
+#vhbc-monthly-planner .review-grid .review-card .vhbc-game-cover img{inset:6px;width:calc(100% - 12px);height:calc(100% - 12px)}
+#vhbc-monthly-planner .review-grid .review-card h3{margin:0 0 5px;color:var(--mq-accent);font-size:18px;line-height:1.25;overflow-wrap:anywhere}
+#vhbc-monthly-planner .review-grid .review-player-counts{margin:0 0 8px;color:var(--mq-muted);font-size:12px;line-height:1.4}
+#vhbc-monthly-planner .review-grid .review-choices{display:grid;grid-template-columns:1fr 1.35fr 1fr;gap:4px;margin:auto 0 4px}
+#vhbc-monthly-planner .review-grid .review-choices button{min-width:0;min-height:32px;padding:5px 4px;font-size:12px;line-height:1.25;white-space:nowrap}
+#vhbc-monthly-planner .review-save-status,#vhbc-monthly-planner .preference-save-status{display:block;min-height:17px;color:var(--mq-muted);font-size:11px;line-height:1.5}
+#vhbc-monthly-planner .review-card[data-review-state="error"] .review-save-status,#vhbc-monthly-planner .preference-save-status[data-save-state="error"]{color:light-dark(#874b41,#e0a194)}
+/* Protect this simple view if an older decorator is still cached. */
+#vhbc-monthly-planner .review-card .ce-interest-counts,
+#vhbc-monthly-planner .review-card .ct-teaching,
+#vhbc-monthly-planner .review-card .ct-card-management,
+#vhbc-monthly-planner .review-card .offer-edit,
+#vhbc-monthly-planner .review-card .mq-top,
+#vhbc-monthly-planner .review-card .offers,
+#vhbc-monthly-planner .review-card .review-cover-source{display:none!important}
+@media(max-width:1000px){#vhbc-monthly-planner .review-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:740px){#vhbc-monthly-planner .review-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 12px}}
+@media(max-width:470px){#vhbc-monthly-planner .review-header{gap:12px}#vhbc-monthly-planner .review-header h2{font-size:24px}#vhbc-monthly-planner .review-grid .review-card h3{font-size:17px}#vhbc-monthly-planner .review-grid .review-card .vhbc-game-cover{height:88px;min-height:88px}}
+@media(max-width:359px){#vhbc-monthly-planner .review-grid{grid-template-columns:1fr}}
+@media(pointer:coarse){#vhbc-monthly-planner .review-grid .review-choices button,#vhbc-monthly-planner .review-header>button{min-height:44px}}

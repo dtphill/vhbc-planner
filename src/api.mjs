@@ -213,7 +213,9 @@ export async function handleApi(request, env, ctx) {
   }
   if (path === '/api/bootstrap' && request.method === 'GET') return bootstrap(env,auth,request);
   const member = await getMember(env,auth,request);
-  const meeting = await ensureMeeting(env, request.headers.get('x-vhbc-meeting'));
+  // Standing preferences retain authentication and future-plan invalidation without resolving a meeting.
+  const standingPreference = request.method === 'POST' && ['/api/rating','/api/priority'].includes(path);
+  const meeting = standingPreference ? null : await ensureMeeting(env, request.headers.get('x-vhbc-meeting'));
   const body = request.method === 'GET' ? {} : await readJson(request);
 
   if (path === '/api/attendance' && request.method === 'POST') {
@@ -227,13 +229,14 @@ export async function handleApi(request, env, ctx) {
     if (!await first(env.DB,'SELECT id FROM games WHERE id=?',body.gameId ?? '')) fail(404,'This game is not available.');
     const changes = [body.rating === null ? statement(env.DB,'DELETE FROM ratings WHERE user_id=? AND game_id=?',member.id,body.gameId) : statement(env.DB,'INSERT INTO ratings(user_id,game_id,value,updated_at) VALUES (?,?,?,?) ON CONFLICT(user_id,game_id) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at',member.id,body.gameId,body.rating,Date.now()),invalidateUpcoming(env.DB)];
     if (body.rating !== 'want') changes.push(statement(env.DB,'UPDATE members SET priority_game_id=NULL WHERE user_id=? AND priority_game_id=?',member.id,body.gameId));
-    await env.DB.batch(changes); return json({ok:true});
+    await env.DB.batch(changes); return json({ok:true,affectedGameIds:[body.gameId]});
   }
   if (path === '/api/priority' && request.method === 'POST') {
     if (body.gameId !== null && !await first(env.DB,'SELECT id FROM games WHERE id=?',body.gameId ?? '')) fail(404,'This game is not available.');
     const changes = [statement(env.DB,'UPDATE members SET priority_game_id=? WHERE user_id=?',body.gameId,member.id),invalidateUpcoming(env.DB)];
     if (body.gameId) changes.push(statement(env.DB,"INSERT INTO ratings(user_id,game_id,value,updated_at) VALUES (?,?,'want',?) ON CONFLICT(user_id,game_id) DO UPDATE SET value='want',updated_at=excluded.updated_at",member.id,body.gameId,Date.now()));
-    await env.DB.batch(changes); return json({ok:true});
+    await env.DB.batch(changes);
+    return json({ok:true,affectedGameIds:[...new Set([member.priority_game_id,body.gameId].filter(id=>typeof id==='string'&&id))]});
   }
   if (path === '/api/profile' && request.method === 'POST') {
     const name = cleanText(body.name ?? member.name,60,'Display name');

@@ -120,7 +120,7 @@ function render() {
   if (resetToken) { main.innerHTML = resetHTML(); return; }
   if (inviteToken) { main.innerHTML = registrationHTML(); return; }
   if (!state.data?.user) { main.innerHTML = signInHTML(); return; }
-  const renderers = { meeting: meetingHTML, games: gamesHTML, add: addHTML, history: historyHTML, organise: organiseHTML, account: accountHTML };
+  const renderers = { meeting: meetingHTML, review: reviewHTML, games: gamesHTML, add: addHTML, history: historyHTML, organise: organiseHTML, account: accountHTML };
   if (state.view === 'organise' && !isAdmin()) state.view = 'meeting';
   main.innerHTML = (renderers[state.view] || meetingHTML)();
 }
@@ -143,15 +143,42 @@ function meetingHTML() {
   const priority = gameById(prefs().priorityGameId);
   return '<div class="mq-overview"><section><h2>Next meeting</h2><p class="mq-meeting-date">' + esc(meetingLabel()) + '</p><p>From 10 am.</p>' + (coming ? '<div class="mq-inline"><strong>You’re coming</strong><button type="button" class="mq-small-action" data-action="attendance" data-coming="false">I can no longer attend</button></div>' : '<button type="button" class="mq-primary" data-action="attendance" data-coming="true">I’m coming</button>') + '</section><section><h2>My preferences</h2><p>' + wantCount + ' Want · ' + willCount + ' Will play</p><div class="mq-wish"><span class="mq-muted">My current priority pick</span><br>' + (priority ? esc(priority.title) : 'None selected') + '</div><div class="mq-inline"><button type="button" class="mq-small-action" data-view="games">Edit preferences</button>' + (priority ? '<button type="button" class="mq-small-action" data-action="clear-priority">Clear priority pick</button>' : '') + '</div></section></div>' + reviewHTML() + '<section class="mq-section spaced-section"><h2>Attending</h2>' + (attendees.length ? '<ul class="name-list">' + attendees.map(m => '<li>' + esc(m.name) + '</li>').join('') + '</ul>' : '<p class="mq-muted">No attendance recorded yet.</p>') + '</section><section class="mq-section spaced-section">' + planHTML(false) + '</section>';
 }
-function beginReview() { state.review = { active: true, ids: unratedIds(), index: 0 }; }
+function beginReview() {
+  const returnView = state.view === 'games' ? 'games' : 'meeting';
+  state.review = { active: true, ids: [...unratedIds()], index: 0, returnView, saveStates: {} };
+  state.view = 'review';
+}
+function endReview() {
+  const returnView = state.review.returnView === 'games' ? 'games' : 'meeting';
+  state.review.active = false;
+  state.view = returnView;
+}
+function reviewTeachingCounts(game) {
+  return [...new Set((game.offers || []).filter(offer => offer.teach).flatMap(offer => offer.counts || []).map(Number).filter(count => Number.isSafeInteger(count) && count >= 2))].sort((a, b) => a - b);
+}
+function reviewSaveInfo(gameId) {
+  const change = state.review.saveStates?.[gameId];
+  const status = change?.status || (rating(gameId) ? 'saved' : 'unrated');
+  const labels = { saving: 'Saving…', saved: 'Saved', error: 'Not saved — choose again', unrated: 'Unrated' };
+  return { status, text: change?.message || labels[status] || labels.unrated };
+}
+function reviewCardHTML(game) {
+  const id = esc(game.id);
+  const counts = reviewTeachingCounts(game);
+  const hasTeacher = (game.offers || []).some(offer => offer.teach);
+  const countText = counts.length ? counts.join(', ') + ' players' : hasTeacher ? 'Teaching counts not set' : 'No teaching offer';
+  const info = reviewSaveInfo(game.id);
+  return '<article class="mq-game review-card" id="game-' + id + '" data-review-game="' + id + '" data-review-state="' + esc(info.status) + '" aria-labelledby="review-title-' + id + '" aria-busy="' + (info.status === 'saving') + '"><span class="review-cover-source" hidden>' + bggLink(game) + '</span><h3 id="review-title-' + id + '">' + esc(game.title) + '</h3><p class="review-player-counts"' + (counts.length ? ' aria-label="Teaching offered for ' + esc(counts.join(', ')) + ' players"' : '') + '>' + esc(countText) + '</p><div class="mq-choice review-choices" role="group" aria-label="Preference for ' + esc(game.title) + '">' + [['want', 'Want'], ['will', 'Will play'], ['pass', 'Pass']].map(([value, label]) => '<button type="button" data-rate="' + value + '" data-game="' + id + '" data-review="true" aria-pressed="' + (rating(game.id) === value) + '">' + label + '</button>').join('') + '</div><span class="review-save-status" id="review-save-' + id + '" data-review-save-status role="status" aria-live="polite">' + esc(info.text) + '</span></article>';
+}
 function reviewHTML() {
   const pending = unratedIds();
-  if (!state.review.active) return '<section class="mq-section"><div class="heading-row"><h2>New games to consider</h2>' + (pending.length ? '<span class="mq-muted">' + pending.length + ' unrated</span>' : '') + '</div>' + (pending.length ? '<button type="button" data-action="review">Quick review</button>' : '<p class="mq-muted">No new games.</p>') + '</section>';
-  while (state.review.index < state.review.ids.length && !gameById(state.review.ids[state.review.index])) state.review.index++;
-  const id = state.review.ids[state.review.index];
-  if (id === undefined) return '<section class="mq-section"><h2>Review finished</h2><p>' + (pending.length ? pending.length + ' game' + (pending.length === 1 ? ' remains' : 's remain') + ' unrated.' : 'All available games have a preference.') + '</p><div class="mq-inline">' + (pending.length ? '<button type="button" data-action="review">Review remaining</button>' : '') + '<button type="button" class="mq-small-action" data-action="review-later">Close review</button></div></section>';
-  const game = gameById(id);
-  return '<section class="mq-section"><div class="heading-row"><h2>New games to consider</h2><span class="mq-muted">' + (state.review.index + 1) + ' of ' + state.review.ids.length + '</span></div><div class="mq-review"><div class="mq-review-title"><h3 class="mq-game-title">' + esc(game.title) + '</h3>' + bggLink(game) + '</div><div>' + offersHTML(game, true) + preferenceHTML(game, true) + '<div class="mq-inline"><button type="button" class="mq-small-action" data-action="skip-review">Not sure yet</button><button type="button" class="mq-small-action" data-action="review-later">Review later</button></div></div></div></section>';
+  if (state.view !== 'review' || !state.review.active) return '<section class="mq-section"><div class="heading-row"><h2>New games to consider</h2>' + (pending.length ? '<span class="mq-muted">' + pending.length + ' unrated</span>' : '') + '</div>' + (pending.length ? '<button type="button" data-action="review">Quick review</button>' : '<p class="mq-muted">No new games.</p>') + '</section>';
+  const batch = state.review.ids.map(gameById).filter(Boolean);
+  const remaining = batch.filter(game => !rating(game.id)).length;
+  const saving = batch.filter(game => reviewSaveInfo(game.id).status === 'saving').length;
+  const failed = batch.filter(game => reviewSaveInfo(game.id).status === 'error').length;
+  const activity = [saving ? saving + ' saving' : '', failed ? failed + ' not saved' : ''].filter(Boolean).join(' · ');
+  return '<section class="new-game-review" aria-labelledby="review-heading"><div class="review-header"><div><h2 id="review-heading">Review new games</h2><div class="review-progress"><span id="review-remaining" role="status" aria-live="polite">' + (remaining ? remaining + ' left to rate' : 'All choices made') + '</span><span id="review-save-summary" role="status" aria-live="polite">' + esc(activity) + '</span></div></div><button type="button" data-action="review-later" aria-label="Done reviewing new games">Done</button></div>' + (batch.length ? '<div class="review-grid">' + batch.map(reviewCardHTML).join('') + '</div>' : '<p class="mq-muted">No new games to review.</p>') + '</section>';
 }
 function preferenceHTML(game, reviewing = false) {
   const id = esc(game.id);
@@ -402,7 +429,7 @@ root.addEventListener('click', async event => {
     case 'clear-priority': await savePriority(null, false); break;
     case 'review': beginReview(); render(); break;
     case 'skip-review': state.review.index++; render(); announce('Left unrated. This game cannot be assigned yet.'); break;
-    case 'review-later': state.review.active = false; render(); break;
+    case 'review-later': endReview(); render(); break;
     case 'cancel-game': state.view = 'games'; render(); break;
     case 'recommend': await perform(() => post('/api/admin/plan', {}), 'Table recommendations updated.', () => { state.completionConfirmed = false; }); break;
     case 'lock-plan': await perform(() => post('/api/admin/lock', { revision: state.data.plan.revision }), 'Tables confirmed.'); break;

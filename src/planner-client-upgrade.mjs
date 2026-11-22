@@ -1,51 +1,28 @@
-/** Small, checked adapters for the existing planner UI. No account logic changes. */
+/** Checked adapters retain the existing account and meeting UI. */
 function once(source, before, after) {
   const at=source.indexOf(before);
   if(at<0||source.indexOf(before,at+before.length)>=0)throw new Error('Planner asset changed: review catalogue adapter');
   return source.slice(0,at)+after+source.slice(at+before.length);
 }
 export function upgradePlannerClient(source) {
-  let js=source;
+  let js="import {createPreferenceClient} from '/media/preference-client.js?v=1.7.0';\n"+source;
   js=once(js,"async function perform(work, success, after, progress = 'Saving…') {","async function perform(work, success, after, progress = 'Saving…', refresh = true) {");
+  js=once(js,"    const result = await work();","    await preferenceClient.flush();\n    const result = await work();");
   js=once(js,"try { await load(); } catch (error)","try { if (refresh || result?.refreshRequired) await load(); window.dispatchEvent(new CustomEvent('vhbc:data-updated', {detail:state.data})); } catch (error)");
-  // Fetch the organiser's schedule only when that screen needs it, not on every rating.
+  js=once(js,"  } catch (error) {\n    showError(error);\n    announce('');","  } catch (error) {\n    if (!error.preferencePending) showError(error);\n    announce('');");
+  js=once(js,"  state.data = await api('/api/bootstrap');","  await preferenceClient.flush();\n  state.data = await api('/api/bootstrap');\n  preferenceClient.acceptData(state.data);");
   const oldSchedule="state.meetingSchedule = isAdmin() ? await api('/api/admin/meetings') : null;";
   if(js.includes(oldSchedule))js=once(js,oldSchedule,"state.meetingSchedule = isAdmin() ? (state.view === 'organise' ? await api('/api/admin/meetings') : state.meetingSchedule) : null;");
-  js=once(js,"function navigate(view) {\n  clearError();","async function navigate(view) {\n  clearError();\n  const navigationVersion=(state.navigationVersion||0)+1; state.navigationVersion=navigationVersion;\n  if (view === 'organise' && isAdmin()) { try { state.meetingSchedule = await api('/api/admin/meetings'); } catch (error) { showError(error); return; } }\n  if(state.navigationVersion!==navigationVersion)return;");
-  const start=js.indexOf('async function saveRating('),end=js.indexOf('async function undoPreference()',start);
+  js=once(js,"function navigate(view) {\n  clearError();","async function navigate(view) {\n  clearError();\n  const navigationVersion=(state.navigationVersion||0)+1; state.navigationVersion=navigationVersion;\n  if (view === 'organise' && isAdmin()) { try { await preferenceClient.flush(); state.meetingSchedule = await api('/api/admin/meetings'); } catch (error) { if(!error.preferencePending)showError(error); return; } }\n  if(state.navigationVersion!==navigationVersion)return;");
+  // A missing or malformed response cannot establish whether a write succeeded.
+  js=once(js,"catch { throw new Error('The connection failed. Your change has not been confirmed. Please try again.'); }","catch { const error=new Error('The connection failed. Your change has not been confirmed. Please try again.'); error.uncertain=true; throw error; }");
+  js=once(js,"catch { throw new Error('The server returned an unexpected response. Please try again.'); }","catch { const error=new Error('The server returned an unexpected response. Please try again.'); error.uncertain=true; throw error; }");
+  js=once(js,"    throw new Error(message || (response.status === 401 ? 'Please sign in again.' : 'This change could not be saved. Please try again.'));","    const error=new Error(message || (response.status === 401 ? 'Please sign in again.' : 'This change could not be saved. Please try again.')); error.status=response.status; error.uncertain=response.status>=500 || response.status===408; throw error;");
+  const start=js.indexOf('async function saveRating('),end=js.indexOf('function updateGameDraft(',start);
   if(start<0||end<0)throw new Error('Preference adapter anchor missing');
-  js=js.slice(0,start)+`function applyPreferenceStats(result) {
-  if (Array.isArray(result.gameStats)) {
-    const updated = new Map(result.gameStats.map(g => [String(g.id),g]));
-    for (const game of games()) {
-      const row = updated.get(String(game.id));
-      if (row) game.interestCounts = row.interestCounts;
-    }
-  }
-  if (state.data.meeting?.status !== 'completed') {
-    state.data.plan = null; state.data.meeting.status = 'open';
-  }
-}
-async function saveRating(gameId, value, reviewing) {
-  const undo = capturePreferenceUndo(gameId);
-  await perform(() => post('/api/rating', {gameId, rating:value}), gameName(gameId) + ': ' + ({want:'Want',will:'Will play',pass:'Passed'}[value] || 'Unrated') + '.', result => {
-    if (value === null) delete state.data.preferences.ratings[gameId];
-    else state.data.preferences.ratings[gameId] = value;
-    if (value !== 'want' && same(prefs().priorityGameId,gameId)) state.data.preferences.priorityGameId = null;
-    applyPreferenceStats(result); state.undo = undo; if(reviewing)state.review.index++;
-  }, 'Saving…', false);
-}
-async function savePriority(gameId, reviewing) {
-  const changedGame = gameId || prefs().priorityGameId;
-  const undo = changedGame ? capturePreferenceUndo(changedGame) : null;
-  await perform(() => post('/api/priority', {gameId}), gameId ? 'Current priority pick saved.' : 'Priority pick cleared.', result => {
-    state.data.preferences.priorityGameId = gameId;
-    if(gameId)state.data.preferences.ratings[gameId] = 'want';
-    applyPreferenceStats(result); state.undo = undo; if(reviewing)state.review.index++;
-  }, 'Saving…', false);
-}
-`+js.slice(end);
-  js=once(js,'try { await load(); render(); }',`window.addEventListener('vhbc:refresh', async event => {
+  js=js.slice(0,start)+"function saveRating(gameId, value) { preferenceClient.rating(gameId,value); }\nfunction savePriority(gameId) { preferenceClient.priority(gameId); }\nfunction undoPreference() { preferenceClient.undo(); }\n"+js.slice(end);
+  js=once(js,'try { await load(); render(); }',`const preferenceClient=createPreferenceClient({state,root,main,undoButton,games,prefs,rating,same,gameName,capturePreferenceUndo,post,announce,showError,clearError});
+window.addEventListener('vhbc:refresh', async event => {
   if(state.busy)return;
   const view=event.detail?.view;
   if(['games','meeting','organise'].includes(view))state.view=view;
@@ -56,7 +33,7 @@ try { await load(); render(); }`);
   return js;
 }
 export function upgradeCommunityClient(source) {
-  let js=source;
+  let js=once(source,"main.querySelectorAll('.mq-game')","main.querySelectorAll('.mq-game:not(.review-card)')");
   const start=js.indexOf('function reloadAt(view,message){'), end=js.indexOf('\nfunction decorate()',start);
   if(start<0||end<0)throw new Error('Community refresh adapter anchor missing');
   js=js.slice(0,start)+"function reloadAt(view,message){ document.getElementById('ct-teach-dialog')?.close(); admin=null; window.dispatchEvent(new CustomEvent('vhbc:refresh',{detail:{view,message}})); }\n"+js.slice(end);

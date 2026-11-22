@@ -31,7 +31,7 @@ function decorate(){
     label.append(box,document.createTextNode('Include expansions'));row.append(label);field.closest('label').after(row);
     box.addEventListener('change',()=>{includeExpansions=box.checked;searchResults=[];field.dispatchEvent(new Event('input',{bubbles:true}));});
   }
-  for(const card of main.querySelectorAll('.mq-game')){
+  for(const card of main.querySelectorAll('.mq-game:not(.review-card)')){
     const game=catalogue.get(card.id.replace(/^game-/,''));if(!game?.interestCounts)continue;
     const {want,will}=game.interestCounts;
     let totals=card.querySelector('.ce-interest-counts');

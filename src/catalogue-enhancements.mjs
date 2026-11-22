@@ -1,5 +1,5 @@
 import {upgradePlannerClient, upgradeCommunityClient} from './planner-client-upgrade.mjs';
-export const CATALOGUE_VERSION='1.4.0';
+export const CATALOGUE_VERSION='1.7.0';
 const DAY=86400000;
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow'};
 const json=(data,status=200)=>Response.json(data,{status,headers});
@@ -9,14 +9,18 @@ export function safeArtwork(value) {
   if(typeof value!=='string'||value.length>2048||/[\u0000-\u0020\u007f\\]/u.test(value))return null;
   try{const u=new URL(value.startsWith('//')?'https:'+value:value);return u.protocol==='https:'&&u.hostname==='cf.geekdo-images.com'&&!u.username&&!u.password&&!u.port&&!u.hash?u.href:null;}catch{return null;}
 }
-// A single aggregate query. Ratings are unique per member/game; priority is already Want.
-export async function catalogueStats(env){
+// Bootstrap needs the catalogue; a saved preference needs only its affected games.
+// Ratings are unique per member/game and priority is already included in Want.
+export async function catalogueStats(env,gameIds=null){
+ const ids=gameIds===null?null:[...new Set(gameIds.filter(id=>typeof id==='string'&&id))];
+ if(ids&&!ids.length)return [];
+ const scope=ids?' AND g.id IN ('+ids.map(()=>'?').join(',')+')':'';
  const rows=await all(env.DB,`SELECT g.id,gm.thumbnail,
  COALESCE(SUM(CASE WHEN m.disabled=0 AND r.value='want' THEN 1 ELSE 0 END),0) AS want,
  COALESCE(SUM(CASE WHEN m.disabled=0 AND r.value='will' THEN 1 ELSE 0 END),0) AS will
  FROM games g LEFT JOIN game_metadata gm ON gm.bgg_id=g.bgg_id
  LEFT JOIN ratings r ON r.game_id=g.id LEFT JOIN members m ON m.user_id=r.user_id
- WHERE g.archived_at IS NULL GROUP BY g.id`);
+ WHERE g.archived_at IS NULL${scope} GROUP BY g.id`,...(ids||[]));
  return rows.map(r=>({id:r.id,thumbnail:safeArtwork(r.thumbnail),interestCounts:{want:Number(r.want)||0,will:Number(r.will)||0}}));
 }
 async function signedIn(request,env,ctx,base){
@@ -82,6 +86,9 @@ export function withCatalogueEnhancements(base,assets,helpers){
  const transformed=new Map();
  const staticFiles={
   '/media/catalogue-tools.js':[assets.javascript,'text/javascript; charset=utf-8'],
+  '/media/preference-queue.js':[assets.preferenceQueue,'text/javascript; charset=utf-8'],
+  '/media/preference-client.js':[assets.preferenceClient,'text/javascript; charset=utf-8'],
+  '/media/review-grid.css':[assets.reviewCss,'text/css; charset=utf-8'],
   '/media/catalogue-tools.css':[assets.css,'text/css; charset=utf-8'],
   '/media/artwork-cache.js':[assets.artworkCache,'text/javascript; charset=utf-8'],
   '/media/game-media.js':[assets.artworkClient,'text/javascript; charset=utf-8']
@@ -118,7 +125,7 @@ export function withCatalogueEnhancements(base,assets,helpers){
    if(['/api/rating','/api/priority'].includes(path)&&request.method==='POST'&&response.ok){
     const result=await response.json();
     // The mutation already succeeded. A display-stat failure must not falsely report save failure.
-    try{result.gameStats=await catalogueStats(env);}catch{result.refreshRequired=true;}
+    try{result.gameStats=await catalogueStats(env,Array.isArray(result.affectedGameIds)?result.affectedGameIds:null);}catch{result.refreshRequired=true;}
     return json(result);
    }
    if(path==='/api/health'&&response.ok)return json({...await response.json(),catalogue:CATALOGUE_VERSION});
@@ -135,7 +142,7 @@ export function withCatalogueEnhancements(base,assets,helpers){
     const h=new Headers(response.headers);h.delete('Content-Length');h.delete('ETag');h.set('Cache-Control','no-cache');
     let html=await response.text();
     html=html.replace(/(src="(?:\/app\.js|\/media\/(?:community-tools|game-media)\.js))(?:\?[^\"]*)?"/g,'$1?v='+CATALOGUE_VERSION+'"');
-    html=html.replace('<script ','<script type="module" src="/media/catalogue-tools.js?v='+CATALOGUE_VERSION+'"></script><script ').replace('</head>','<link rel="stylesheet" href="/media/catalogue-tools.css?v='+CATALOGUE_VERSION+'"></head>');
+    html=html.replace('<script ','<script type="module" src="/media/catalogue-tools.js?v='+CATALOGUE_VERSION+'"></script><script ').replace('</head>','<link rel="stylesheet" href="/media/catalogue-tools.css?v='+CATALOGUE_VERSION+'"><link rel="stylesheet" href="/media/review-grid.css?v='+CATALOGUE_VERSION+'"></head>');
     return new Response(html,{status:response.status,headers:h});
    }
    return response;

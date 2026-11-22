@@ -7,4 +7,7 @@ import javascript from '../public/catalogue-tools.js';
 import css from '../public/catalogue-tools.css';
 import artworkCache from '../public/artwork-cache.js';
 import artworkClient from '../public/game-media.js';
-export default withCatalogueEnhancements(base,{javascript,css,artworkCache,artworkClient},{searchBgg,rankSearchResults,parseThumbnails,boundedBytes});
+import preferenceQueue from '../public/preference-queue.js';
+import preferenceClient from '../public/preference-client.js';
+import reviewCss from '../public/review-grid.css';
+export default withCatalogueEnhancements(base,{javascript,css,artworkCache,artworkClient,preferenceQueue,preferenceClient,reviewCss},{searchBgg,rankSearchResults,parseThumbnails,boundedBytes});
