@@ -3,6 +3,7 @@ import {localDate} from './calendar.mjs';
 import {ensureMeeting, describeMeeting, manageMeetings} from './meetings.mjs';
 import {allocateTables} from './allocation.mjs';
 import {parseBggId, searchBgg} from './bgg.mjs';
+import {applyPreferenceWrite} from './preference-writes.mjs';
 
 export class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -227,12 +228,16 @@ export async function handleApi(request, env, ctx) {
   if (path === '/api/rating' && request.method === 'POST') {
     if (!['want','will','pass',null].includes(body.rating)) fail(400,'Choose Want, Will play or Pass.');
     if (!await first(env.DB,'SELECT id FROM games WHERE id=?',body.gameId ?? '')) fail(404,'This game is not available.');
+    const receipt = await applyPreferenceWrite(env.DB,member.id,{type:'rating',gameId:body.gameId,rating:body.rating},body.write,fail);
+    if (receipt) return json({...receipt,affectedGameIds:[body.gameId]});
     const changes = [body.rating === null ? statement(env.DB,'DELETE FROM ratings WHERE user_id=? AND game_id=?',member.id,body.gameId) : statement(env.DB,'INSERT INTO ratings(user_id,game_id,value,updated_at) VALUES (?,?,?,?) ON CONFLICT(user_id,game_id) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at',member.id,body.gameId,body.rating,Date.now()),invalidateUpcoming(env.DB)];
     if (body.rating !== 'want') changes.push(statement(env.DB,'UPDATE members SET priority_game_id=NULL WHERE user_id=? AND priority_game_id=?',member.id,body.gameId));
     await env.DB.batch(changes); return json({ok:true,affectedGameIds:[body.gameId]});
   }
   if (path === '/api/priority' && request.method === 'POST') {
     if (body.gameId !== null && !await first(env.DB,'SELECT id FROM games WHERE id=?',body.gameId ?? '')) fail(404,'This game is not available.');
+    const receipt = await applyPreferenceWrite(env.DB,member.id,{type:'priority',gameId:body.gameId},body.write,fail);
+    if (receipt) return json({...receipt,affectedGameIds:[...new Set([member.priority_game_id,body.gameId].filter(id=>typeof id==='string'&&id))]});
     const changes = [statement(env.DB,'UPDATE members SET priority_game_id=? WHERE user_id=?',body.gameId,member.id),invalidateUpcoming(env.DB)];
     if (body.gameId) changes.push(statement(env.DB,"INSERT INTO ratings(user_id,game_id,value,updated_at) VALUES (?,?,'want',?) ON CONFLICT(user_id,game_id) DO UPDATE SET value='want',updated_at=excluded.updated_at",member.id,body.gameId,Date.now()));
     await env.DB.batch(changes);

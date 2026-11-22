@@ -14,6 +14,7 @@ export function upgradePlannerClient(source) {
   const oldSchedule="state.meetingSchedule = isAdmin() ? await api('/api/admin/meetings') : null;";
   if(js.includes(oldSchedule))js=once(js,oldSchedule,"state.meetingSchedule = isAdmin() ? (state.view === 'organise' ? await api('/api/admin/meetings') : state.meetingSchedule) : null;");
   js=once(js,"function navigate(view) {\n  clearError();","async function navigate(view) {\n  clearError();\n  const navigationVersion=(state.navigationVersion||0)+1; state.navigationVersion=navigationVersion;\n  if (view === 'organise' && isAdmin()) { try { await preferenceClient.flush(); state.meetingSchedule = await api('/api/admin/meetings'); } catch (error) { if(!error.preferencePending)showError(error); return; } }\n  if(state.navigationVersion!==navigationVersion)return;");
+  js=once(js,"  let response;","  if (['/api/rating','/api/priority'].includes(path)) request.signal=AbortSignal.timeout(15000);\n  let response;");
   // A missing or malformed response cannot establish whether a write succeeded.
   js=once(js,"catch { throw new Error('The connection failed. Your change has not been confirmed. Please try again.'); }","catch { const error=new Error('The connection failed. Your change has not been confirmed. Please try again.'); error.uncertain=true; throw error; }");
   js=once(js,"catch { throw new Error('The server returned an unexpected response. Please try again.'); }","catch { const error=new Error('The server returned an unexpected response. Please try again.'); error.uncertain=true; throw error; }");
@@ -21,7 +22,7 @@ export function upgradePlannerClient(source) {
   const start=js.indexOf('async function saveRating('),end=js.indexOf('function updateGameDraft(',start);
   if(start<0||end<0)throw new Error('Preference adapter anchor missing');
   js=js.slice(0,start)+"function saveRating(gameId, value) { preferenceClient.rating(gameId,value); }\nfunction savePriority(gameId) { preferenceClient.priority(gameId); }\nfunction undoPreference() { preferenceClient.undo(); }\n"+js.slice(end);
-  js=once(js,'try { await load(); render(); }',`const preferenceClient=createPreferenceClient({state,root,main,undoButton,games,prefs,rating,same,gameName,capturePreferenceUndo,post,announce,showError,clearError});
+  js=once(js,'try { await load(); render(); }',`const preferenceClient=createPreferenceClient({state,root,main,undoButton,games,prefs,rating,same,gameName,capturePreferenceUndo,post,announce,showError,clearError,planHTML});
 window.addEventListener('vhbc:refresh', async event => {
   if(state.busy)return;
   const view=event.detail?.view;

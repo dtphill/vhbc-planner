@@ -1,8 +1,8 @@
 import {createPreferenceQueue} from '/media/preference-queue.js?v=1.7.0';
 
 export function createPreferenceClient(h) {
-  const {state, root, main, undoButton, games, prefs, rating, same, gameName, capturePreferenceUndo, post, announce, showError, clearError} = h;
-  let queue = null, counts = new Map(), touched = new Set(), ownError = false;
+  const {state, root, main, undoButton, games, prefs, rating, same, gameName, capturePreferenceUndo, post, announce, showError, clearError, planHTML} = h;
+  let queue = null, counts = new Map(), touched = new Set(), ownError = false, writerId = null;
   const setText = (element, value) => { if (element && element.textContent !== value) element.textContent = value; };
   const difference = (from, to, type) => Number(to === type) - Number(from === type);
   function updateCounts(before, after, result = {}) {
@@ -100,6 +100,8 @@ export function createPreferenceClient(h) {
     if (state.data?.meeting && state.data.meeting.status !== 'completed') {
       state.data.plan = null; state.data.meeting.status = 'open';
       state.completionConfirmed = false;
+      const section = document.getElementById('meeting-plan');
+      if (section && state.view === 'meeting') section.innerHTML = planHTML(false);
     }
   }
   function enqueue(operations) {
@@ -117,13 +119,22 @@ export function createPreferenceClient(h) {
   });
   return {
     acceptData(data) {
+      writerId = data?.user ? crypto.randomUUID() : null;
       counts = new Map((data?.games || []).filter(g=>g.interestCounts).map(g=>[String(g.id),{...g.interestCounts}]));
       touched = new Set(); ownError = false;
       queue = data?.user ? createPreferenceQueue({
         initial:data.preferences,
-        send:operation => operation.type === 'rating'
-          ? post('/api/rating',{gameId:operation.gameId,rating:operation.rating})
-          : post('/api/priority',{gameId:operation.gameId}),
+        send:async operation => {
+          const write={clientId:writerId,sequence:operation.sequence};
+          const result=operation.type==='rating'
+            ? await post('/api/rating',{gameId:operation.gameId,rating:operation.rating,write})
+            : await post('/api/priority',{gameId:operation.gameId,write});
+          if(result?.ok!==true || result.write?.clientId!==write.clientId || result.write?.sequence!==write.sequence || !['applied','replayed'].includes(result.write?.status)) {
+            const error=new Error('The preference save was not confirmed. Retry to finish saving.');
+            error.uncertain=true; throw error;
+          }
+          return result;
+        },
         onAccepted:accepted,onChange:paint,
       }) : null;
     },

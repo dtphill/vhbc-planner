@@ -30,3 +30,17 @@ Standing rating and priority writes retain their original authentication, origin
 - The actual served app is transformed by `src/planner-client-upgrade.mjs`; check that transformed output as well as the base source.
 
 Run the project's build and relevant test files before publishing. A browser check should exercise the review at desktop and phone widths, confirm covers stay mounted while saving, and check focus and error/retry controls.
+
+## Retry ordering
+
+Each page queue identifies its writes with a random client ID and an increasing sequence. A D1 receipt is claimed inside the same transaction as the rating, priority and plan-invalidation updates. Repeating an acknowledged write is a no-op; a delayed older request cannot apply after a newer sequence from that queue. Apply migration 0006 before deploying this feature. Older clients without write metadata retain their existing behavior.
+
+Preference requests have a 15-second client timeout. A timeout is treated as an unconfirmed result, never as proof that the server did not save it. The queue pauses until Retry saves is selected.
+
+## Validation checkpoint — 22 November 2026
+
+The update is prepared on `feature/new-game-review-20261122`. Production and the main branch have not been updated.
+
+Completed checks: 12 portable queue scenarios; 15 client scenarios with a minimal DOM fixture, including receipt validation and visible plan invalidation; stable-batch rendering/count/escaping checks; syntax checks of the transformed served client and affected modules. Six SQLite-backed scoped-statistics tests passed before the execution environment became unavailable.
+
+Still required before publishing: execute the nine database scenarios in `tests/preference-writes.test.mjs`; run the Worker API integration tests and build; inspect the desktop and phone layouts in a browser. Cloudflare access must be restored, and migration 0006 must be applied before the updated Worker is activated. None of those remaining steps has been reported as complete.
