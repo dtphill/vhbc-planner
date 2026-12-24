@@ -13,7 +13,7 @@ fragment.delete('invite');
 fragment.delete('reset');
 
 const state = {
-  data: null, meetingSchedule: null, view: 'meeting', busy: false, filter: 'all', query: '',
+  data: null, meetingSchedule: null, view: 'meeting', recovery: false, busy: false, filter: 'all', query: '',
   review: { active: false, ids: [], index: 0 }, undo: null,
   searchQuery: '', searchResults: [], searchMessage: '', searching: false, searchVersion: 0,
   selectedGame: null, editingGameId: null, gameDraft: emptyGameDraft(),
@@ -119,6 +119,7 @@ function render() {
   renderChrome();
   if (resetToken) { main.innerHTML = resetHTML(); return; }
   if (inviteToken) { main.innerHTML = registrationHTML(); return; }
+  if (state.recovery) { main.innerHTML = recoveryHTML(); return; }
   if (!state.data?.user) { main.innerHTML = signInHTML(); return; }
   const renderers = { meeting: meetingHTML, review: reviewHTML, games: gamesHTML, add: addHTML, history: historyHTML, organise: organiseHTML, account: accountHTML };
   if (state.view === 'organise' && !isAdmin()) state.view = 'meeting';
@@ -126,6 +127,9 @@ function render() {
 }
 function signInHTML() {
   return '<div class="auth-layout"><section><h2>Sign in</h2><form id="sign-in-form" class="form-stack"><label>Email address<input type="email" name="email" autocomplete="username" required maxlength="254"></label><label>Password<input type="password" name="password" autocomplete="current-password" required></label><button class="mq-primary" type="submit">Sign in</button></form><button class="mq-small-action" type="button" data-action="forgot-password">Forgot password?</button><p class="mq-muted">New members need an invitation from the organiser.</p><button type="button" data-action="create-account">Create a new account</button><div id="join-account" hidden><p>Ask the organiser for an invitation link, then open it directly or paste it below.</p><form id="join-link-form" class="form-stack"><label>Invitation link<input type="url" name="invitation" required autocomplete="off" placeholder="https://vhbc.dtpgames.com/#join=…"></label><button type="submit">Continue to registration</button></form></div></section><section class="meeting-note"><h2>Next meeting</h2><p class="mq-meeting-date">' + esc(meetingLabel()) + '</p><p>Normally the fourth Sunday of the month, from 10 am.</p></section></div>';
+}
+function recoveryHTML() {
+  return '<section class="auth-panel"><h2>Reset your password</h2><p>Enter your verified account email. If your account is eligible, we’ll send a reset link. If you haven’t verified your email or the message doesn’t arrive, ask the organiser for a private reset link.</p><form id="recovery-form" class="form-stack"><label>Email address<input type="email" name="email" autocomplete="email" required maxlength="254"></label><button class="mq-primary" type="submit">Send reset link</button></form><button type="button" class="mq-small-action" data-action="cancel-recovery">Back</button></section>';
 }
 function registrationHTML() {
   if (state.data?.user) return '<section class="auth-panel"><h2>Join the group</h2><p>You are signed in as ' + esc(state.data.user.name) + '. Sign out to register with this invitation.</p><button type="button" data-action="sign-out" class="mq-primary">Sign out</button></section>';
@@ -418,7 +422,8 @@ root.addEventListener('click', async event => {
     case 'create-account': { const panel = document.getElementById('join-account'); panel.hidden = !panel.hidden; if (!panel.hidden) panel.querySelector('input').focus(); break; }
     case 'sign-out':
       await perform(() => post('/api/auth/sign-out', {}), 'Signed out.', () => { state.undo = null; state.privateLink = null; state.view = 'meeting'; }); break;
-    case 'forgot-password': information('Password recovery', 'Ask the organiser for a new private password-reset link.'); break;
+    case 'forgot-password': if (state.data.config?.emailNotifications) { state.recovery = true; render(); } else information('Password recovery', 'Ask the organiser for a new private password-reset link.'); break;
+    case 'cancel-recovery': state.recovery = false; render(); break;
     case 'verify-email':
       if (state.data.config?.emailNotifications && !state.data.user.emailVerified) await perform(() => post('/api/auth/send-verification-email', { email: state.data.user.email, callbackURL: location.origin }), 'Verification email sent. Open the link in that email to verify your address.');
       break;
@@ -479,6 +484,8 @@ root.addEventListener('submit', async event => {
   const fd = new FormData(form);
   clearError();
   switch (form.id) {
+    case 'recovery-form':
+      await perform(() => post('/api/auth/request-password-reset', { email: String(fd.get('email')).trim(), redirectTo: location.origin }), 'If your account has a verified email, a reset link has been requested. If it does not arrive, contact the organiser.', () => { state.recovery = false; }); break;
     case 'join-link-form': {
       try {
         const url = new URL(String(fd.get('invitation')).trim());
