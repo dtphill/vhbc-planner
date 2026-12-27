@@ -199,6 +199,29 @@ test('unrated players, stale Pass priorities and empty teaching counts never bec
   assert.equal(allocateTables(noCounts).tables.length, 0);
 });
 
+test('a priority and three Will plays lose to four Wants at the same seat count', () => {
+  const input = {
+    members: ['A','B','C','D'].map(id => member(id, {
+      pick: id === 'A' ? 'want' : 'will', consensus: 'want',
+    }, {priorityGameId: id === 'A' ? 'pick' : null})),
+    games: [game('pick', [offer('A', [4])]), game('consensus', [offer('B', [4])])],
+  };
+  const result = allocateTables(input);
+  assert.equal(result.tables[0].gameId, 'consensus');
+  assert.equal(result.score.preferencePoints, 8);
+});
+
+test('a priority and a Will play win a four-point tie against two Wants', () => {
+  const input = {
+    members: [member('A', {alpha:'want', zulu:'want'}, {priorityGameId:'zulu'}),
+      member('B', {alpha:'want', zulu:'will'})],
+    games: [game('alpha', [offer('A', [2])]), game('zulu', [offer('B', [2])])],
+  };
+  const result = allocateTables(input);
+  assert.equal(result.tables[0].gameId, 'zulu');
+  assert.equal(result.score.preferencePoints, 4);
+});
+
 function competingPriorities(history) {
   return {
     members: [
@@ -209,18 +232,27 @@ function competingPriorities(history) {
   };
 }
 
+test('one missed opportunity breaks an otherwise equal contest by a quarter point', () => {
+  const input = competingPriorities([]);
+  assert.equal(allocateTables(input).tables[0].gameId, 'alpha');
+  input.members[0].history.push(fulfilled('other', {priorityGameId:'zulu', priorityFeasible:true}));
+  const result = allocateTables(input);
+  assert.equal(result.tables[0].gameId, 'zulu');
+  assert.equal(result.score.preferencePoints, 5.25);
+});
+
 test('only explicitly feasible, non-fixed missed priorities earn waiting credit', () => {
   const missed = fulfilled('alpha', { priorityGameId: 'zulu' });
   for (const h of [missed, {...missed, priorityFeasible:false}, {...missed, priorityFeasible:true, fixed:true}]) {
     const input=competingPriorities([h]);
     assert.equal(allocationBonuses(input.members[0]).waiting,0);
-    assert.equal(allocateTables(input).score.priority,6);
+    assert.equal(allocateTables(input).score.priority,1);
     // Rotation can now select the unplayed game even without a waiting bonus.
     assert.equal(allocateTables(input).tables[0].gameId,'zulu');
   }
   const input=competingPriorities([{...missed,priorityFeasible:true}]);
-  assert.equal(allocationBonuses(input.members[0]).waiting,1);
-  assert.equal(allocateTables(input).score.priority,7);
+  assert.equal(allocationBonuses(input.members[0]).waiting,0.25);
+  assert.equal(allocateTables(input).score.priority,1.25);
 });
 
 test('fulfilling a still-selected priority resets waiting credit, including a fixed-table fulfilment', () => {
@@ -233,12 +265,13 @@ test('fulfilling a still-selected priority resets waiting credit, including a fi
 
 test('historical bonuses are bounded and voluntary fixed-table compromises earn none', () => {
   const missed = fulfilled('alpha', { rating: 'will', priorityGameId: 'zulu', priorityFeasible: true });
-  const two = allocateTables(competingPriorities([missed, missed]));
+  const four = allocateTables(competingPriorities([missed, missed, missed, missed]));
   const many = allocateTables(competingPriorities(Array.from({ length: 100 }, () => ({ ...missed }))));
-  assert.deepEqual(two.score, many.score);
+  assert.deepEqual(four.score, many.score);
+  assert.equal(many.score.priority, 2);
   const fixed = allocateTables(competingPriorities([{ ...missed, fixed: true }, { ...missed, fixed: true }]));
   assert.equal(fixed.tables[0].gameId, 'zulu'); // Reserved plays count for rotation, not fairness.
-  assert.equal(fixed.score.priorityAndFairness, 6);
+  assert.equal(fixed.score.priorityAndFairness, 1);
 });
 
 test('results are deterministic across input ordering and preserve numeric IDs', () => {
@@ -270,7 +303,7 @@ test('twelve people and many interchangeable offers complete without duplicating
 test('empty input is safe and a larger automatic pool returns a clear limit instead of guessing', () => {
   assert.deepEqual(allocateTables(), {
     tables: [], rotationPolicy:'personal-history-rotation-v1', tableSizePolicy:'meeting-size-preferences-v1', unassignedMemberIds: [], warnings: [],
-    score: { seated: 0, priorityAndFairness: 0, priority:0, tableSizeMatches:0, accommodation:0, rotation:0, desire: 0 }, sizePreferences: [], feasiblePriorityMemberIds: [],
+    score: { seated: 0, preferencePoints: 0, priorityAndFairness: 0, priority:0, tableSizeMatches:0, accommodation:0, rotation:0, desire: 0 }, sizePreferences: [], feasiblePriorityMemberIds: [],
   });
   const result = allocateTables({ members: Array.from({ length: 13 }, (_, index) => member(`p${index}`, {})), games: [] });
   assert.equal(result.unassignedMemberIds.length, 13);

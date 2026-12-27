@@ -6,9 +6,7 @@ Preferences belong to the member and meeting date. They do not copy to another m
 
 ## Allocation order
 
-Seat as many willing players as possible; maximise eligible priority boosts; maximise the number of selected table-size preferences matched; then apply the existing personal game-rotation, accommodation, Want/Will and meeting-specific tie-break rules. Each person contributes at most one size match. A member may still receive a different size to seat everyone or honour eligible priorities. Pass, unrated games, exact teacher/member counts, missing copies and overlapping reservations remain hard constraints. Pre-arranged tables stay fixed.
-
-Size is a real preference rather than a final cosmetic tie-break. It can therefore outweigh an unplayed alternative or an ordinary Want-versus-Will difference once attendance and eligible priorities are tied. No preference leaves the previous scoring and stable draw unchanged. This does not guarantee everyone's chosen size.
+Each member contributes at most one size match. The planner compares matches after seats, [total points and priority bonuses](rotation-policy.md), and before rotation and accommodation. A preferred size can break a tie but cannot displace a higher total. Members without a size preference contribute no matches. Consent, teacher counts, available copies and fixed reservations still apply.
 
 The solver retains the original per-game traversal for neutral inputs. With size preferences it uses an exact per-game partition DP indexed by copies used, so two preferred two-player tables can be selected instead of one legal four-player table when two copies and teachers exist. Size cannot create extra copies. Score metadata adds `tableSizeMatches` and tables include their members' size outcomes.
 

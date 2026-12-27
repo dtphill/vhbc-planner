@@ -16,7 +16,7 @@ A private monthly game planner for the Collective. Members keep their game prefe
 4. Confirm **I'm coming** for each meeting. Saved ratings carry forward, so there is no monthly catalogue to rate again.
 5. Check the confirmed table and any teaching or copy commitment. Update attendance or preferences if circumstances change.
 
-The priority stays selected until changed or cleared. Playing it fulfils that meeting's request and resets its waiting bonus; it does not remove the star.
+The priority stays selected until changed or cleared. Playing it resets its waiting credit. The star stays in place and scores as a normal Want until you complete four other plays.
 
 ### Adding games and offers
 
@@ -49,7 +49,7 @@ The deterministic solver in `src/allocation.mjs` considers complete combinations
 - A copy must come from a confirmed attendee. Its owner may lend it while playing elsewhere. Each copy offer supports only one simultaneous table.
 - A person appears once. Multiple tables of the same game need distinct copies and eligible teachers.
 - Valid fixed tables reserve people and copies first. Invalid or conflicting reservations require correction.
-- Plans maximise seated people first, then priority and bounded historical fairness, then current desire. Ties are deterministic.
+- Plans maximise attendance first, then [total preference points](docs/rotation-policy.md). A priority scores 3, Want scores 2 and Will play scores 1. Each qualifying missed priority adds 0.25, capped at 1 extra point. An equal total favours the higher priority bonus.
 
 Fairness uses completed plays, not proposed allocations. It considers four recent non-fixed plays, with capped recognition of Will play assignments and unmet priorities that were explicitly recorded as feasible. Fixed tables earn no accommodation or waiting credit, although actually playing the priority fulfils it. Absence earns no credit.
 

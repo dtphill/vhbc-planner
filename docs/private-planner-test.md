@@ -5,7 +5,7 @@ The separate `/admin/planner-test` page is restricted to active organisers. Ordi
 
 Each run reads a consistent snapshot of the next meeting's current attendees, active games, preferences, teaching/copy offers, exact player-count restrictions, recorded history and existing reservations. It calls the existing allocation module with the same meeting-date tie-break seed. No alternate scoring or AI service is used. The live API's current 12-attendee limit is retained.
 
-The private result shows tables, assigned players and their Want/Will/priority status, teacher and copy owner, priority picks fulfilled, unseated players, solver warnings, all three comparison scores and the meeting tie-break. Expand **Scoring and attendee details** for the per-attendee view. A possible priority table need not coexist with every other table. Rerun to pick up changed attendance or preferences; identical inputs produce identical assignments, not a fresh draw.
+The private result shows tables, assigned players and their Want/Will/priority status, teacher and copy owner, priority picks fulfilled, unseated players, solver warnings, total preference points and tie-break scores and the meeting tie-break. Expand **Scoring and attendee details** for the per-attendee view. A possible priority table need not coexist with every other table. Rerun to pick up changed attendance or preferences; identical inputs produce identical assignments, not a fresh draw.
 
 ## No publication or recording
 

@@ -1,5 +1,5 @@
 import {normalizeSizePreferences, SIZE_BUCKETS, TABLE_SIZE_POLICY} from './table-size-policy.mjs';
-export const SIZE_VERSION = '1.6.0';
+export const SIZE_VERSION = '1.6.1';
 export const SIZE_API = '/api/meeting-size-preferences';
 const HEADERS = {'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer'};
 const json = (body, status=200) => Response.json(body,{status,headers:HEADERS});

@@ -37,7 +37,7 @@ export function allocationBonuses(member, priorityId = member.priorityGameId) {
   }
   const priorityRest = !active || lastPlayed < 0 ? 0
     : Math.max(0, PRIORITY_REST_PLAYS - (history.length - 1 - lastPlayed));
-  let opportunities = 0, waiting = 0;
+  let opportunities = 0, misses = 0;
   if (active && priorityRest === 0) for (let i = history.length - 1; i >= 0; i--) {
     const play = history[i];
     if (key(play.gameId) === priority) break;
@@ -46,11 +46,11 @@ export function allocationBonuses(member, priorityId = member.priorityGameId) {
     opportunities++;
     // Before this historical play, four other attended plays must already have elapsed.
     const rested = lastPlayed < 0 || i - lastPlayed - 1 >= PRIORITY_REST_PLAYS;
-    if (rested && play.priorityFeasible === true) waiting++;
+    if (rested && play.priorityFeasible === true) misses++;
     if (opportunities >= 4) break;
   }
-  waiting = Math.min(2, waiting);
-  const priorityBase = active && priorityRest === 0 ? 6 : 0;
+  const waiting = Math.min(1, misses * 0.25);
+  const priorityBase = active && priorityRest === 0 ? 1 : 0; // Added to the two points for Want.
   return {accommodation, waiting, priorityBase, priorityRest,
     priorityValue: active ? priorityBase + waiting + accommodation : 0};
 }

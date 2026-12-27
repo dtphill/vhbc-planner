@@ -134,7 +134,7 @@ test('twelve-attendee boundary matches the live API, not a silent approximate al
 test('history is mapped exactly as the live input and capped at the latest 24 plays',async()=>{
   const s=setup();s.sql.exec("INSERT INTO meetings(id,status,updated_at) VALUES ('2026-10-25','completed',0);INSERT INTO history(meeting_id,user_id,game_id,rating,priority_game_id,priority_feasible,fixed) VALUES ('2026-10-25','a','g2','will','g1',1,0);");
   const {input}=await readPrivateInput(s.env,NOW);assert.deepEqual(input.members[0].history,[{gameId:'g2',rating:'will',priorityGameId:'g1',priorityFeasible:true,fixed:false}]);
-  const r=await(await s.run()).json();assert.deepEqual(r.score,allocateTables(input).score);assert.equal(r.score.priorityAndFairness,14);
+  const r=await(await s.run()).json();assert.deepEqual(r.score,allocateTables(input).score);assert.equal(r.score.priorityAndFairness,3.25);
 });
 test('no external API is called by testing, and no credentials or raw history are returned',async t=>{
   const s=setup();t.mock.method(globalThis,'fetch',()=>assert.fail('No external requests allowed'));

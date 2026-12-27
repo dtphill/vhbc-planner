@@ -51,7 +51,7 @@ function renderTestSizes(){
   if(!privateRoot||!testResult)return;
   let panel=document.getElementById('ms-test-report');if(!panel){panel=document.createElement('details');panel.id='ms-test-report';panel.className='ms-test-report';privateRoot.append(panel);}
   const rounds=testResult.rounds||[testResult];
-  panel.innerHTML='<summary>Table-size preferences in this test</summary><p class="ms-help">Matched sizes are considered after seating and eligible priorities, before game rotation. Preferences are date-specific; later dummy dates do not inherit this meeting’s choice.</p>'+rounds.map((r,index)=>{
+  panel.innerHTML='<summary>Table-size preferences in this test</summary><p class="ms-help">Size matches break ties after seating, total points and priority bonuses. Each choice applies only to its meeting.</p>'+rounds.map((r,index)=>{
     const rows=(r.tables||[]).flatMap(t=>(t.sizePreferences||[]).filter(p=>p.preferences.length).map(p=>({...p,name:(r.people||[]).find(m=>m.id===p.memberId)?.name||'Member'})));
     return '<h3>'+esc(testResult.rounds?'Dummy meeting '+(index+1):'Current meeting')+'</h3><p>'+Number(r.score?.tableSizeMatches||0)+' table-size preferences matched.</p>'+(rows.length?'<div class="ms-report-rows">'+rows.map(p=>'<p><strong>'+esc(p.name)+'</strong>: '+p.preferences.map(k=>esc(labels[k])).join(' or ')+' · seated at '+p.players+' · '+(p.matched?'matched':'other size needed')+'</p>').join('')+'</div>':'<p class="ms-help">No seated player has a size preference for this date.</p>');
   }).join('');

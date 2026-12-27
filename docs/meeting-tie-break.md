@@ -1,8 +1,7 @@
 # Meeting-specific final tie-break
 
-The organiser still selects **Recommend tables**. Seating, priority/fairness,
-and Want-versus-Will scores are unchanged and remain the first three criteria.
-Only completely equal optimum arrangements are resolved differently.
+The organiser selects **Recommend tables**. The meeting draw resolves ties
+only after all [allocation criteria](rotation-policy.md) are equal.
 
 ## Member-facing behaviour
 
@@ -23,8 +22,7 @@ plan and records the method and seed, so the outcome can be reproduced.
 
 `meeting-seeded-order-v1` uses domain-separated SHA-256 ranks of the seed and
 stable game/member/copy IDs. Those ranks order the exact solver's traversal of
-otherwise equal alternatives. The solver still maximises the same seating,
-fairness and desire scores; the draw never changes their values or precedence.
+otherwise equal alternatives. The draw preserves the scoring order.
 It also varies tied member groupings rather than only the order of game titles.
 Names, input-array order, the current time, request number and caller do not
 change the draw. IDs remain the collision fallback only. Standalone calls with

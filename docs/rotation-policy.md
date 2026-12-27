@@ -1,17 +1,19 @@
-# Automatic game rotation — 1.5.0
+# Preference scoring and rotation
 
-This replaces the scoring order described in earlier release notes. It applies to the live allocator, the single private test and the multi-meeting simulator. It changes no ratings, selected picks, reservations or completed results.
+The live planner, private test and meeting simulator use the same allocation rules.
 
 ## Selection order
 
-1. Seat the greatest number of willing attendees at legal tables.
-2. Maximise eligible priority boosts: base 6 plus up to 2 qualifying waiting points.
-3. Prefer games absent from each assigned player's retained history, then games played longest ago by that player.
-4. Recognise recent Will-play compromises when assigning a Want game, using the existing capped accommodation credit.
-5. Prefer more Want assignments to Will-play assignments.
-6. Resolve exact ties with the existing meeting-specific draw.
+1. Seat as many willing attendees as possible at legal tables.
+2. Maximise the total across all tables. Will play earns 1 point, Want earns 2 and an eligible priority earns 3 plus waiting credit. The 3 already includes the 2 for Want.
+3. If the total is tied, prefer the larger sum of priority bonuses including waiting credit.
+4. Prefer more matches for meeting-specific table sizes.
+5. Prefer greater personal rotation, then more accommodation credit for players getting a Want after recent Will plays.
+6. Resolve exact ties with the stable meeting draw.
 
-Separating accommodation from priority matters: otherwise a few compromise credits can keep a recently played game winning over every unplayed alternative. Variety can therefore select a Will-play game instead of a recently repeated Want game; it never treats Pass or an unrated game as consent.
+For example, a priority and a Will play tie two Wants at 4 points and win on priority. A priority and three Will plays score 6 and lose to four Wants at 8. Pass and unrated games always remain ineligible.
+
+Each recorded, feasible miss for the same eligible pick earns 0.25, up to 1 extra point. The planner checks up to four recent non-reserved plays, stopping at a different pick or a fulfilment. A missed meeting or an infeasible pick earns nothing. Fixed assignments contribute only their base ratings to the total.
 
 ## Priority rest
 
@@ -21,9 +23,9 @@ A recent play counts even if it was pre-arranged or the person chose that priori
 
 ## Rotation score and history scope
 
-For each assigned player, a game absent from their supplied last 24 valid recorded plays scores 25; otherwise it scores the number of that person's subsequent plays since the most recent play (0–23). Add these contributions across the arrangement. This is a preference after seating and eligible priorities, not a hard prohibition or a guaranteed round-robin. It does not infer lifetime play counts or import BGG play history. Reserved plays count for recency, but do not earn fairness bonuses. Fixed tables contribute a constant rotation score and cannot be changed by the draw.
+For each assigned player, a game absent from their supplied last 24 valid recorded plays scores 25; otherwise it scores the number of that person's subsequent plays since the most recent play (0–23). Add these contributions across the arrangement. This tie-break cannot overrule a higher preference total. It does not infer lifetime play counts or import BGG play history. Reserved plays count for recency, but do not earn fairness bonuses. Fixed tables contribute a constant rotation score and cannot be changed by the draw.
 
-The score object adds `priority`, `rotation` and `accommodation`. `priorityAndFairness` is retained as a backwards-compatible diagnostic sum of priority and accommodation, not as a comparison stage. Live and simulation explanations both use `rotation-policy.mjs` rather than independently duplicating history formulas. Private reports show the separate scores and before/after priority-rest counts.
+The score exposes the overall total in `preferencePoints`. The `desire` field holds the base ratings and `priority` holds only the extra points including waiting credit. `priorityAndFairness` remains a diagnostic sum of priority and accommodation for compatibility. Accommodation only breaks ties.
 
 ## Persistence and rollout
 
@@ -31,6 +33,4 @@ Nothing is written during private tests. Each series starts again from the real 
 
 ## Validation
 
-A read-only, anonymised copy of the six current attendees' preferences and offers reproduced Angola in all 12 rounds under the previous policy (3 distinct games overall). Under this policy the same diagnostic produced Angola in 3 of 12 rounds and 17 distinct games overall, with all six people seated every round. Database IDs were anonymised, so exact tie outcomes may differ from the site's draw. No member-level fixture or credentials are included in this repository.
-
-The prepared policy passed 35 focused local checks, including an independent exhaustive oracle over 120 small scenarios and two seeds each. The release also checks the actual modules in the Cloudflare runtime before activation. The full dependency suite is not claimed as run.
+Run `npm test`. The allocation tests exercise priority ties, wider preference gaps and quarter-point differences. The table-size checks compare mixed arrangements against an independent exhaustive search.

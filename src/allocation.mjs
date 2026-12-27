@@ -3,11 +3,11 @@ import {allocationBonuses, rotationPoints, ROTATION_POLICY} from './rotation-pol
 import {memberSizePreferences, matchesSize, sizePartitions, TABLE_SIZE_POLICY} from './table-size-policy.mjs';
 
 /** Exact, deterministic table allocation for up to twelve automatic attendees.
- * Scores, in order: seats, eligible priorities, meeting-size matches, personal
- * rotation, recent accommodation, Want/Will, then the stable meeting draw.
+ * Maximise seats, then total preference points. Break ties by priority bonus,
+ * meeting-size matches, rotation, recent accommodation and the meeting draw.
  * Size preferences are soft and never legalise Pass, unrated games, an unsupported
  * teaching count, a missing teacher/copy or overlapping players/reservations.
- * With no size preferences, the established allocation and tie order are preserved.
+ * A priority is a Want with a one-point boost plus any earned waiting credit.
  * History policy remains in rotation-policy.mjs; no data is mutated here.
  */
 const MAX_AUTOMATIC_MEMBERS = 12;
@@ -54,14 +54,14 @@ function tableReason(game, tableMembers) {
     ? ` Recent accommodation or unmet-priority history favours ${boosted.map(member => member.name).join(', ')}.` : ''}${sizeRequested
     ? ` ${sizeMet} of ${sizeRequested} meeting table-size preferences matched.` : ''}`;
 }
-function betterScores(fairness, rotation, accommodation, desire, other, sizeMatches = 0) {
+function betterScores(priority, rotation, accommodation, desire, other, sizeMatches = 0) {
   if (!other) return true;
-  const priority = fairness - accommodation, otherPriority = other.fairness - other.accommodation;
-  if (priority !== otherPriority) return priority > otherPriority;
+  const points = desire + priority, otherPoints = other.desire + other.priority;
+  if (points !== otherPoints) return points > otherPoints;
+  if (priority !== other.priority) return priority > other.priority;
   if (sizeMatches !== (other.sizeMatches || 0)) return sizeMatches > (other.sizeMatches || 0);
   if (rotation !== other.rotation) return rotation > other.rotation;
-  if (accommodation !== other.accommodation) return accommodation > other.accommodation;
-  return desire > other.desire;
+  return accommodation > other.accommodation;
 }
 
 export function allocateTables(input = {}) {
@@ -166,13 +166,14 @@ export function allocateTables(input = {}) {
     return {tables, rotationPolicy:ROTATION_POLICY, tableSizePolicy:TABLE_SIZE_POLICY,
       ...(draw ? {tieBreak:{...draw.details}} : {}), unassignedMemberIds:members.filter(member => !seated.has(member.key)).map(member => member.id),
       warnings:[...new Set(warnings)].sort(compareKeys),
-      score:{seated:fixedSeated + automaticScore.seated, priorityAndFairness:automaticScore.fairness,
-        priority:automaticScore.fairness - automaticScore.accommodation, tableSizeMatches:fixedSizeMatches + (automaticScore.sizeMatches || 0),
+      score:{seated:fixedSeated + automaticScore.seated, preferencePoints:fixedDesire + automaticScore.desire + automaticScore.priority,
+        priorityAndFairness:automaticScore.priority + automaticScore.accommodation,
+        priority:automaticScore.priority, tableSizeMatches:fixedSizeMatches + (automaticScore.sizeMatches || 0),
         accommodation:automaticScore.accommodation, rotation:fixedRotation + automaticScore.rotation, desire:fixedDesire + automaticScore.desire},
       sizePreferences:members.map(m => {const table=tables.find(t=>t.memberIds.some(id=>idKey(id)===m.key));return {memberId:m.id,preferences:m.tableSizePreferences,players:table?.memberIds.length??null,matched:m.tableSizePreferences.length ? !!table && !!matchesSize(m,table.memberIds.length) : null};}),
       feasiblePriorityMemberIds:members.filter(member => feasiblePriorityKeys.has(member.key)).map(member => member.id)};
   };
-  const empty = {seated:0, fairness:0, rotation:0, accommodation:0, desire:0, sizeMatches:0};
+  const empty = {seated:0, priority:0, rotation:0, accommodation:0, desire:0, sizeMatches:0};
   if (automaticMembers.length > MAX_AUTOMATIC_MEMBERS) { warnings.push(`Automatic allocation supports at most ${MAX_AUTOMATIC_MEMBERS} people after pre-arranged tables; ${automaticMembers.length} remain. No automatic tables were guessed.`); return finish([], empty); }
   if (!automaticMembers.length) return finish([], empty);
   const count = automaticMembers.length, size = 1 << count, fullMask = size - 1;
@@ -180,20 +181,20 @@ export function allocateTables(input = {}) {
   for (let mask = 1; mask < size; mask++) {const bit=mask & -mask; populations[mask]=populations[mask ^ bit]+1; firstIndices[mask]=31-Math.clz32(bit);}
   const orderedGames = draw ? games.slice().sort((a,b)=>draw.compare('game',a.key,b.key)) : games;
   let dp = new Array(size);
-  dp[0] = {fairness:0, rotation:0, accommodation:0, desire:0, sizeMatches:0, previous:null, optionMask:0, gameOptions:null};
+  dp[0] = {priority:0, rotation:0, accommodation:0, desire:0, sizeMatches:0, previous:null, optionMask:0, gameOptions:null};
   for (const game of orderedGames) {
     const owners=[...game.offers.values()].filter(offer=>offer.own && !heldCopies.has(copyKey(game.key,offer.userKey))).map(offer=>offer.userKey).sort(draw?(a,b)=>draw.compare('copy:'+game.key,a,b):compareKeys);
     if (!owners.length) continue;
     const teachersAtCount=new Int32Array(count+1), eligibleAtCount=new Int32Array(count+1);
-    const memberFairness=new Int16Array(count),memberDesire=new Uint8Array(count),memberRotation=new Int16Array(count),memberAccommodation=new Int16Array(count);
+    // Quarter points are exact in binary. Integer arrays would discard waiting credit.
+    const memberPriority=new Float32Array(count),memberDesire=new Uint8Array(count),memberRotation=new Int16Array(count),memberAccommodation=new Int16Array(count);
     let eligibleMask=0;
     for(let index=0;index<count;index++){
       const member=automaticMembers[index];if(!accepted(member.ratings[game.key]))continue;
       const bit=1<<index,offer=game.offers.get(member.key);
       memberDesire[index]=member.ratings[game.key]==='want'?2:1;
       memberAccommodation[index]=member.ratings[game.key]==='want'?member.accommodation:0;
-      memberFairness[index]=memberAccommodation[index];
-      if(member.priorityKey===game.key)memberFairness[index]+=member.priorityBase+member.waiting;
+      if(member.priorityKey===game.key)memberPriority[index]=member.priorityBase+member.waiting;
       memberRotation[index]=rotationPoints(member,game.key);
       for(let players=1;players<=count;players++){if(!allowsCount(member,game.key,players))continue;eligibleAtCount[players]|=bit;if(offer?.teach&&offer.counts.has(players))teachersAtCount[players]|=bit;}
     }
@@ -206,10 +207,10 @@ export function allocateTables(input = {}) {
     }
     if(!eligibleMask)continue;
     const tableCount=new Uint8Array(size).fill(255);tableCount[0]=0;
-    const firstTable=new Uint16Array(size),fairnessForMask=new Int16Array(size),desireForMask=new Uint8Array(size),rotationForMask=new Int16Array(size),accommodationForMask=new Int16Array(size);
+    const firstTable=new Uint16Array(size),priorityForMask=new Float32Array(size),desireForMask=new Uint8Array(size),rotationForMask=new Int16Array(size),accommodationForMask=new Int16Array(size);
     for(let mask=1;mask<size;mask++){
       const bit=mask&-mask,index=firstIndices[mask];
-      fairnessForMask[mask]=fairnessForMask[mask^bit]+memberFairness[index];desireForMask[mask]=desireForMask[mask^bit]+memberDesire[index];
+      priorityForMask[mask]=priorityForMask[mask^bit]+memberPriority[index];desireForMask[mask]=desireForMask[mask^bit]+memberDesire[index];
       rotationForMask[mask]=rotationForMask[mask^bit]+memberRotation[index];accommodationForMask[mask]=accommodationForMask[mask^bit]+memberAccommodation[index];
       if((mask&eligibleMask)!==mask)continue;
       if(teacherForTable[mask]){tableCount[mask]=1;firstTable[mask]=mask;}
@@ -225,11 +226,11 @@ export function allocateTables(input = {}) {
       const previous=dp[covered];if(!previous)continue;const available=eligibleMask&(fullMask^covered);
       for(let subset=available;subset;subset=(subset-1)&available){
         if((sizeOptions?sizeOptions.copies[subset]:tableCount[subset])>owners.length)continue;
-        const combined=covered|subset,fairness=previous.fairness+fairnessForMask[subset],desire=previous.desire+desireForMask[subset];
+        const combined=covered|subset,priority=previous.priority+priorityForMask[subset],desire=previous.desire+desireForMask[subset];
         const rotation=previous.rotation+rotationForMask[subset],accommodation=previous.accommodation+accommodationForMask[subset];
         const sizeMatches=previous.sizeMatches+(sizeOptions?.matches[subset]||0);
-        if(!betterScores(fairness,rotation,accommodation,desire,next[combined],sizeMatches))continue;
-        next[combined]={fairness,rotation,accommodation,desire,sizeMatches,previous,optionMask:subset,gameOptions};
+        if(!betterScores(priority,rotation,accommodation,desire,next[combined],sizeMatches))continue;
+        next[combined]={priority,rotation,accommodation,desire,sizeMatches,previous,optionMask:subset,gameOptions};
       }
     }
     dp=next;
@@ -237,7 +238,7 @@ export function allocateTables(input = {}) {
   let bestMask=0,best=dp[0];
   for(let mask=1;mask<size;mask++){
     const candidate=dp[mask];if(!candidate)continue;
-    if(populations[mask]>populations[bestMask]||(populations[mask]===populations[bestMask]&&betterScores(candidate.fairness,candidate.rotation,candidate.accommodation,candidate.desire,best,candidate.sizeMatches))){bestMask=mask;best=candidate;}
+    if(populations[mask]>populations[bestMask]||(populations[mask]===populations[bestMask]&&betterScores(candidate.priority,candidate.rotation,candidate.accommodation,candidate.desire,best,candidate.sizeMatches))){bestMask=mask;best=candidate;}
   }
   const automaticTables=[];
   for(let node=best;node?.gameOptions;node=node.previous){
@@ -251,6 +252,6 @@ export function allocateTables(input = {}) {
     }
   }
   automaticTables.sort((a,b)=>compareKeys(idKey(a.gameId),idKey(b.gameId))||compareKeys(JSON.stringify(a.memberIds.map(idKey)),JSON.stringify(b.memberIds.map(idKey))));
-  return finish(automaticTables,{seated:populations[bestMask],fairness:best.fairness,rotation:best.rotation,accommodation:best.accommodation,desire:best.desire,sizeMatches:best.sizeMatches});
+  return finish(automaticTables,{seated:populations[bestMask],priority:best.priority,rotation:best.rotation,accommodation:best.accommodation,desire:best.desire,sizeMatches:best.sizeMatches});
 }
 export default allocateTables;

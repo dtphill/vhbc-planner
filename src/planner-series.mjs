@@ -3,7 +3,7 @@ import {allocationBonuses, ROTATION_POLICY} from './rotation-policy.mjs';
 import {fourthSunday} from './calendar.mjs';
 import {PRIVATE_PAGE, readOnlyDatabase, readPrivateInput, describePrivateResult} from './private-planner.mjs';
 
-export const SERIES_VERSION = '1.5.0';
+export const SERIES_VERSION = '1.7.0';
 export const SERIES_API = '/api/admin/planner-series';
 const HEADERS = {'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow'};
 const json = (body,status=200) => Response.json(body,{status,headers:HEADERS});
