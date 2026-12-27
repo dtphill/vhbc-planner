@@ -1,3 +1,4 @@
+import {eligibleRating} from './replay.mjs';
 /** Member-created agreed tables; no admin permission is delegated to the client. */
 export const PREARRANGED_VERSION = '1.3.1';
 const HEADERS = {'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY'};
@@ -77,7 +78,7 @@ async function handleReservation(request, env, ctx, base) {
   if (reading) return json({user:{id:data.user.id, role:data.user.role}, meeting:{date:meeting.id,label:data.meeting.label,status:meeting.status,revision:meeting.revision}, games:data.games, members:data.members.filter(m => m.coming).map(m => ({id:m.id,name:m.name})), fixedTables:fixed});
   if (body.meetingDate !== meeting.id || !Number.isInteger(body.revision) || body.revision !== meeting.revision) fail(409, 'The meeting changed. Close and reopen this option before trying again.');
   if (meeting.status !== 'open') fail(409, 'The tables are already confirmed or recorded. Ask the organiser to make changes.');
-  const rows = (await statement(env.DB, 'SELECT user_id,value FROM ratings WHERE game_id=?', typeof body.gameId === 'string' ? body.gameId : '').all()).results;
+  const rows = (await statement(env.DB, 'SELECT user_id,value FROM ratings r WHERE game_id=? AND '+eligibleRating(), typeof body.gameId === 'string' ? body.gameId : '', meeting.id.slice(0,7)).all()).results;
   const table = validateReservation(data, fixed, body, new Map(rows.map(row => [row.user_id,row.value])));
   // Every relevant attendance/preference change increments the meeting revision.
   // Conditional audit + update share one D1 transaction, so a competing save cannot overwrite reservations.

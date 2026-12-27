@@ -8,6 +8,9 @@ function fixture(t){
   sql.exec(`CREATE TABLE games(id TEXT PRIMARY KEY,bgg_id INTEGER,archived_at INTEGER);
     CREATE TABLE game_metadata(bgg_id INTEGER PRIMARY KEY,thumbnail TEXT);
     CREATE TABLE members(user_id TEXT PRIMARY KEY,disabled INTEGER);
+    CREATE TABLE replay_choices(user_id TEXT,game_id TEXT,resume_month TEXT);
+    CREATE TABLE meetings(id TEXT PRIMARY KEY);
+    CREATE TABLE meeting_exclusions(meeting_id TEXT PRIMARY KEY);
     CREATE TABLE ratings(user_id TEXT,game_id TEXT,value TEXT,PRIMARY KEY(user_id,game_id));
     INSERT INTO games VALUES ('one',1,NULL),('two',2,NULL),('other',3,NULL),('archived',4,1);
     INSERT INTO members VALUES ('me',0),('other-person',0),('disabled',1);

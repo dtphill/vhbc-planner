@@ -100,10 +100,11 @@ export async function readPrivateInput(env, now=new Date()) {
     db.prepare('SELECT o.*,u.name FROM offers o JOIN user u ON u.id=o.user_id JOIN members m ON m.user_id=o.user_id JOIN games g ON g.id=o.game_id WHERE m.disabled=0 AND g.archived_at IS NULL'),
     db.prepare('SELECT user_id,game_id,value FROM ratings'),
     db.prepare('SELECT meeting_id,user_id,game_id,rating,priority_game_id,priority_feasible,fixed FROM history ORDER BY meeting_id'),
+    db.prepare('SELECT user_id,game_id,rating,resume_month FROM replay_choices'),
   ];
   const results=await db.batch(queries);
   if (results.some(r=>r.success===false || !Array.isArray(r.results))) fail(503,'The latest planning data could not be read.');
-  const [meetings,exclusions,people,attendance,rows,offers,ratings,history]=results.map(r=>r.results);
+  const [meetings,exclusions,people,attendance,rows,offers,ratings,history,pauses]=results.map(r=>r.results);
   const meeting=chooseMeeting(meetings,exclusions,today);
   const attending=new Set(attendance.filter(a=>a.meeting_id===meeting.id).map(a=>a.user_id));
   const games=rows.map(g=>({id:g.id,title:g.title,bggId:g.bgg_id,offers:offers.filter(o=>o.game_id===g.id).map(o=>({
@@ -111,12 +112,20 @@ export async function readPrivateInput(env, now=new Date()) {
   }))}));
   // Keep these mappings identical to planningInput in src/api.mjs. The live
   // solver, including its history window and tie-break, is imported unchanged.
-  const members=people.filter(p=>attending.has(p.id)).map(p=>({...p,
-    ratings:Object.fromEntries(ratings.filter(r=>r.user_id===p.id).map(r=>[r.game_id,r.value])),
-    restrictions:Object.fromEntries(games.flatMap(g=>g.offers.filter(o=>o.userId===p.id).map(o=>[g.id,o.counts]))),
-    history:history.filter(h=>h.user_id===p.id).slice(-24).map(h=>({gameId:h.game_id,rating:h.rating,
-      priorityGameId:h.priority_game_id,priorityFeasible:!!h.priority_feasible,fixed:!!h.fixed})),
-  }));
+  const members=people.filter(p=>attending.has(p.id)).map(p=>{
+    const active=Object.fromEntries(ratings.filter(r=>r.user_id===p.id).map(r=>[r.game_id,r.value]));
+    const pendingReturns=[];
+    for (const pause of pauses) {
+      if (pause.user_id!==p.id || (pause.resume_month && pause.resume_month<=meeting.id.slice(0,7))) continue;
+      delete active[pause.game_id];
+      if (pause.resume_month) pendingReturns.push({gameId:pause.game_id,rating:pause.rating,resumeMonth:pause.resume_month});
+    }
+    return {...p,ratings:active,pendingReturns,
+      restrictions:Object.fromEntries(games.flatMap(g=>g.offers.filter(o=>o.userId===p.id).map(o=>[g.id,o.counts]))),
+      history:history.filter(h=>h.user_id===p.id).slice(-24).map(h=>({gameId:h.game_id,rating:h.rating,
+        priorityGameId:h.priority_game_id,priorityFeasible:!!h.priority_feasible,fixed:!!h.fixed})),
+    };
+  });
   if (members.length>12) fail(422,'The live planner currently supports up to 12 attendees. This private test uses the same limit.');
   const fixedTables=JSON.parse(meeting.fixed_json);
   if (!Array.isArray(fixedTables)) fail(409,'The saved reservations need to be checked by an organiser.');

@@ -40,6 +40,7 @@ export function createPreferenceClient(h) {
       setText(button,selected ? 'My current priority pick' : 'Make my current priority pick');
     }
     for (const card of main.querySelectorAll('.mq-game')) {
+      if (card.dataset.replayStatus) continue;
       const id = card.dataset.reviewGame || card.id.replace(/^game-/,''), status = statuses[id];
       const label = status?.message || (touched.has(id) ? 'Saved' : '');
       if (card.classList.contains('review-card')) {

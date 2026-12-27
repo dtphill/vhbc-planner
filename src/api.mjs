@@ -3,6 +3,7 @@ import {localDate} from './calendar.mjs';
 import {ensureMeeting, describeMeeting, manageMeetings} from './meetings.mjs';
 import {allocateTables} from './allocation.mjs';
 import {parseBggId, searchBgg} from './bgg.mjs';
+import {eligibleRating, recordReplays, saveReplay} from './replay.mjs';
 import {applyPreferenceWrite} from './preference-writes.mjs';
 
 export class HttpError extends Error {
@@ -76,21 +77,41 @@ async function gameList(env) {
   return rows.map(g => ({id:g.id,title:g.title,bggId:g.bgg_id,bggUrl:g.bgg_id ? `https://boardgamegeek.com/boardgame/${g.bgg_id}` : null,offers:offers.filter(o=>o.game_id===g.id).map(o=>({userId:o.user_id,name:o.name,own:!!o.own,teach:!!o.teach,counts:JSON.parse(o.counts_json),pitch:o.pitch}))}));
 }
 
+// Older tabs must not silently opt someone back in with a rating or priority.
+async function requireRateable(env, userId, gameId) {
+  const game = await first(env.DB, `SELECT g.id,c.status,c.resume_month FROM games g
+    LEFT JOIN replay_choices c ON c.game_id=g.id AND c.user_id=?
+    WHERE g.id=? AND g.archived_at IS NULL`, userId, gameId ?? '');
+  if (!game) fail(404,'This game is not available.');
+  if (game.status && (!game.resume_month || game.resume_month > (await ensureMeeting(env)).id.slice(0,7))) {
+    fail(409,'This game is off your list. Use Play again to opt back in.');
+  }
+}
+
 async function bootstrap(env, auth, request) {
   const member = await getMember(env, auth, request, false);
   const meeting = await ensureMeeting(env);
   const base = {user:null,meeting:{...describeMeeting(meeting.id),status:meeting.status},config:{bggSearch:!!env.BGG_TOKEN,emailNotifications:mailEnabled(env)}};
   if (!member) return json(base);
-  const [games, ratings, members, history, pending] = await Promise.all([
+  const [games, ratings, members, history, pending, replays] = await Promise.all([
     gameList(env),
     all(env.DB, 'SELECT game_id,value FROM ratings WHERE user_id=?', member.id),
     all(env.DB, 'SELECT m.user_id AS id,u.name,COALESCE(a.coming,0) AS coming FROM members m JOIN user u ON u.id=m.user_id LEFT JOIN attendance a ON a.user_id=m.user_id AND a.meeting_id=? WHERE m.disabled=0 ORDER BY u.name', meeting.date),
     all(env.DB, 'SELECT h.meeting_id AS date,h.game_id AS gameId,g.title,h.rating,h.fixed,h.priority_game_id AS priorityGameId FROM history h JOIN games g ON g.id=h.game_id WHERE h.user_id=? ORDER BY h.meeting_id DESC LIMIT 24', member.id),
     member.role === 'admin' ? all(env.DB, "SELECT id AS date,status,revision FROM meetings WHERE id<? AND status!='completed' AND NOT EXISTS(SELECT 1 FROM meeting_exclusions x WHERE x.meeting_id=meetings.id) AND plan_json IS NOT NULL ORDER BY id DESC LIMIT 12", meeting.date) : Promise.resolve([]),
+    all(env.DB, `SELECT c.game_id AS gameId,c.played_on AS playedOn,c.status,c.rating,c.months,c.resume_month AS resumeMonth
+      FROM replay_choices c JOIN games g ON g.id=c.game_id
+      WHERE c.user_id=? AND g.archived_at IS NULL AND (c.resume_month IS NULL OR c.resume_month>?)
+      ORDER BY c.played_on DESC,g.title COLLATE NOCASE`,member.id, meeting.id.slice(0,7)),
   ]);
+  const blocked = new Set(replays.map(r=>r.gameId));
+  const preferences = {
+    ratings:Object.fromEntries(ratings.filter(r=>!blocked.has(r.game_id)).map(r=>[r.game_id,r.value])),
+    priorityGameId:blocked.has(member.priority_game_id) ? null : member.priority_game_id,
+  };
   const plan = meeting.plan_json ? JSON.parse(meeting.plan_json) : null;
   if (plan) delete plan.snapshot;
-  return json({...base,user:{id:member.id,name:member.name,email:member.email,emailVerified:member.emailVerified,role:member.role,notifications:!!member.notifications},meeting:{...describeMeeting(meeting.id),status:meeting.status},games,preferences:{ratings:Object.fromEntries(ratings.map(r=>[r.game_id,r.value])),priorityGameId:member.priority_game_id},attendance:{coming:!!members.find(m=>m.id===member.id)?.coming},members:members.map(m=>({...m,coming:!!m.coming})),fixedTables:JSON.parse(meeting.fixed_json),plan:plan ? {...plan,locked:meeting.status==='locked',completed:meeting.status==='completed',revision:meeting.revision} : null,history,pendingMeetings:pending});
+  return json({...base,user:{id:member.id,name:member.name,email:member.email,emailVerified:member.emailVerified,role:member.role,notifications:!!member.notifications},meeting:{...describeMeeting(meeting.id),status:meeting.status},games,preferences,replays,attendance:{coming:!!members.find(m=>m.id===member.id)?.coming},members:members.map(m=>({...m,coming:!!m.coming})),fixedTables:JSON.parse(meeting.fixed_json),plan:plan ? {...plan,locked:meeting.status==='locked',completed:meeting.status==='completed',revision:meeting.revision} : null,history,pendingMeetings:pending});
 }
 
 async function register(request, env, ctx) {
@@ -127,7 +148,7 @@ async function planningInput(env, meeting) {
   const [people, games, ratings, history] = await Promise.all([
     all(env.DB,'SELECT m.user_id AS id,u.name,m.priority_game_id AS priorityGameId FROM members m JOIN user u ON u.id=m.user_id JOIN attendance a ON a.user_id=m.user_id WHERE m.disabled=0 AND a.meeting_id=? AND a.coming=1 ORDER BY m.user_id',meeting.id),
     gameList(env),
-    all(env.DB,'SELECT user_id,game_id,value FROM ratings'),
+    all(env.DB,'SELECT user_id,game_id,value FROM ratings r WHERE '+eligibleRating(),meeting.id.slice(0,7)),
     all(env.DB,'SELECT * FROM history ORDER BY meeting_id'),
   ]);
   if (people.length > 12) fail(422,'This version can plan up to 12 attendees. Please arrange larger meetings manually.');
@@ -214,7 +235,13 @@ export async function handleApi(request, env, ctx) {
   }
   if (path === '/api/bootstrap' && request.method === 'GET') return bootstrap(env,auth,request);
   const member = await getMember(env,auth,request);
-  // Standing preferences retain authentication and future-plan invalidation without resolving a meeting.
+  // Resolve the actual next date for replay choices, ignoring any caller-selected date.
+  if (path === '/api/replay' && request.method === 'POST') {
+    const body = await readJson(request);
+    const next = await ensureMeeting(env);
+    await saveReplay(env.DB, member.id, body, next.id, localDate(), fail);
+    return json({ok:true});
+  }
   const standingPreference = request.method === 'POST' && ['/api/rating','/api/priority'].includes(path);
   const meeting = standingPreference ? null : await ensureMeeting(env, request.headers.get('x-vhbc-meeting'));
   const body = request.method === 'GET' ? {} : await readJson(request);
@@ -227,7 +254,7 @@ export async function handleApi(request, env, ctx) {
   }
   if (path === '/api/rating' && request.method === 'POST') {
     if (!['want','will','pass',null].includes(body.rating)) fail(400,'Choose Want, Will play or Pass.');
-    if (!await first(env.DB,'SELECT id FROM games WHERE id=?',body.gameId ?? '')) fail(404,'This game is not available.');
+    await requireRateable(env,member.id,body.gameId);
     const receipt = await applyPreferenceWrite(env.DB,member.id,{type:'rating',gameId:body.gameId,rating:body.rating},body.write,fail);
     if (receipt) return json({...receipt,affectedGameIds:[body.gameId]});
     const changes = [body.rating === null ? statement(env.DB,'DELETE FROM ratings WHERE user_id=? AND game_id=?',member.id,body.gameId) : statement(env.DB,'INSERT INTO ratings(user_id,game_id,value,updated_at) VALUES (?,?,?,?) ON CONFLICT(user_id,game_id) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at',member.id,body.gameId,body.rating,Date.now()),invalidateUpcoming(env.DB)];
@@ -235,7 +262,7 @@ export async function handleApi(request, env, ctx) {
     await env.DB.batch(changes); return json({ok:true,affectedGameIds:[body.gameId]});
   }
   if (path === '/api/priority' && request.method === 'POST') {
-    if (body.gameId !== null && !await first(env.DB,'SELECT id FROM games WHERE id=?',body.gameId ?? '')) fail(404,'This game is not available.');
+    if (body.gameId !== null) await requireRateable(env,member.id,body.gameId);
     const receipt = await applyPreferenceWrite(env.DB,member.id,{type:'priority',gameId:body.gameId},body.write,fail);
     if (receipt) return json({...receipt,affectedGameIds:[...new Set([member.priority_game_id,body.gameId].filter(id=>typeof id==='string'&&id))]});
     const changes = [statement(env.DB,'UPDATE members SET priority_game_id=? WHERE user_id=?',body.gameId,member.id),invalidateUpcoming(env.DB)];
@@ -347,10 +374,10 @@ export async function handleApi(request, env, ctx) {
     const now = Date.now();
     // A conditional parent-state check on every history write prevents stale concurrent completion.
     const changes = plan.tables.flatMap(t=>t.memberIds.map(id=>{const s=plan.snapshot[id];return statement(env.DB,"INSERT INTO history(meeting_id,user_id,game_id,rating,priority_game_id,priority_feasible,fixed) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM meetings WHERE id=? AND revision=? AND status='locked')",target.id,id,t.gameId,s.ratings[t.gameId],s.priorityGameId ?? null,+s.priorityFeasible,+!!t.fixed,target.id,target.revision);}));
+    changes.push(...recordReplays(env.DB,target,localDate(),now));
     changes.push(statement(env.DB,"UPDATE meetings SET status='completed',revision=revision+1,updated_at=? WHERE id=? AND revision=? AND status='locked'",now,target.id,target.revision),audit(env.DB,member.id,'meeting.recorded',target.id));
     const results = await env.DB.batch(changes);
     if (!results.at(-2).meta.changes) fail(409,'This meeting has already been recorded or changed.');
-    if (target.id !== meeting.id) await invalidate(env.DB,meeting.id).run();
     return json({ok:true});
   }
   fail(404,'This organiser action could not be found.');

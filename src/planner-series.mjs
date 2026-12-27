@@ -1,22 +1,40 @@
 import {allocateTables} from './allocation.mjs';
 import {allocationBonuses, ROTATION_POLICY} from './rotation-policy.mjs';
 import {fourthSunday} from './calendar.mjs';
+import {replayResumeMonth} from './replay.mjs';
 import {PRIVATE_PAGE, readOnlyDatabase, readPrivateInput, describePrivateResult} from './private-planner.mjs';
 
-export const SERIES_VERSION = '1.7.0';
+export const SERIES_VERSION = '1.8.0';
 export const SERIES_API = '/api/admin/planner-series';
 const HEADERS = {'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow'};
 const json = (body,status=200) => Response.json(body,{status,headers:HEADERS});
 export class SeriesError extends Error { constructor(status,message){super(message);this.status=status;} }
 
 export function validateSeriesOptions(value) {
-  if (!value || typeof value!=='object' || Array.isArray(value) || Object.keys(value).some(k=>!['meetings','clearFulfilled'].includes(k))) {
-    throw new SeriesError(400,'Choose only the number of meetings and whether to clear fulfilled priorities.');
+  if (!value || typeof value!=='object' || Array.isArray(value) || Object.keys(value).some(k=>!['meetings','replayMonths','clearFulfilled'].includes(k))) {
+    throw new SeriesError(400,'Choose only the number of meetings and what happens after a play.');
   }
-  const meetings=value.meetings??6, clearFulfilled=value.clearFulfilled??false;
+  const meetings=value.meetings??6;
   if (!Number.isInteger(meetings)||meetings<2||meetings>12) throw new SeriesError(400,'Choose between 2 and 12 dummy meetings.');
-  if (typeof clearFulfilled!=='boolean') throw new SeriesError(400,'Choose a valid priority setting.');
-  return {meetings,clearFulfilled};
+  // The former clear-only option is equivalent to everyone opting back in immediately.
+  if ('clearFulfilled' in value) {
+    if (typeof value.clearFulfilled!=='boolean'||'replayMonths' in value) throw new SeriesError(400,'Choose one replay setting.');
+    return value.clearFulfilled ? {meetings,replayMonths:0} : {meetings,clearFulfilled:false};
+  }
+  const replayMonths=value.replayMonths??null;
+  if (replayMonths!==null && (!Number.isInteger(replayMonths)||replayMonths<0||replayMonths>12)) {
+    throw new SeriesError(400,'Choose a pause of 0 to 12 months or leave the game off.');
+  }
+  return {meetings,replayMonths};
+}
+
+function restoreDueRatings(member,month) {
+  if (!member.pendingReturns?.length) return;
+  member.pendingReturns=member.pendingReturns.filter(entry=>{
+    if (entry.resumeMonth>month) return true;
+    member.ratings[entry.gameId]=entry.rating;
+    return false;
+  });
 }
 
 // Use exactly the same history policy as the live allocator, not a duplicated formula.
@@ -50,6 +68,7 @@ export function simulateMeetingSeries(snapshot, options={}, now=new Date()) {
   for(let index=0;index<settings.meetings && !stoppedReason;index++) {
     const date=index===0?start:fourthSunday(year,month-1+index);
     input.tieBreakSeed=date;
+    for(const member of input.members)restoreDueRatings(member,date.slice(0,7));
     // Reservations belong to the real next meeting only, not every later month.
     if(index>0)input.fixedTables=[];
     const current={...meeting,id:date,date,label:new Intl.DateTimeFormat('en-AU',{timeZone:'UTC',day:'numeric',month:'long',year:'numeric'}).format(new Date(date+'T00:00:00Z'))};
@@ -66,12 +85,19 @@ export function simulateMeetingSeries(snapshot, options={}, now=new Date()) {
           gameId:person.gameId,rating:person.preference,priorityGameId:member.priorityGameId??null,
           priorityFeasible:allocation.feasiblePriorityMemberIds.includes(member.id),fixed:person.prearranged,
         }].slice(-24);
-        if(settings.clearFulfilled&&person.priorityMet)member.priorityGameId=null;
+        if(settings.clearFulfilled===false)continue; // Legacy comparison keeps ratings and picks.
+        if(person.priorityMet)member.priorityGameId=null;
+        if(settings.replayMonths===0)continue;
+        delete member.ratings[person.gameId];
+        if(settings.replayMonths!==null){
+          person.resumeMonth=replayResumeMonth(date,settings.replayMonths);
+          (member.pendingReturns??=[]).push({gameId:person.gameId,rating:person.preference,resumeMonth:person.resumeMonth});
+        }
       }
     }
     for(const member of input.members){
       const person=byId.get(member.id);person.before=before.get(member.id);person.after=allocationMemberBonuses(member,input.games);
-      person.priorityCleared=complete&&settings.clearFulfilled&&person.priorityMet;
+      person.priorityCleared=complete&&settings.clearFulfilled!==false&&person.priorityMet;
     }
     rounds.push(result);
     if(!complete)stoppedReason='Stopped at dummy meeting '+(index+1)+': the plan has unseated players or warnings. It cannot be treated as a completed meeting, so no history from this round was carried forward.';

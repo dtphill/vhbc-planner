@@ -5,7 +5,7 @@ function once(source, before, after) {
   return source.slice(0,at)+after+source.slice(at+before.length);
 }
 export function upgradePlannerClient(source) {
-  let js="import {createPreferenceClient} from '/media/preference-client.js?v=1.7.0';\n"+source;
+  let js="import {createPreferenceClient} from '/media/preference-client.js?v=1.8.0';\n"+source;
   js=once(js,"async function perform(work, success, after, progress = 'Saving…') {","async function perform(work, success, after, progress = 'Saving…', refresh = true) {");
   js=once(js,"    const result = await work();","    await preferenceClient.flush();\n    const result = await work();");
   js=once(js,"try { await load(); } catch (error)","try { if (refresh || result?.refreshRequired) await load(); window.dispatchEvent(new CustomEvent('vhbc:data-updated', {detail:state.data})); } catch (error)");

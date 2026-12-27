@@ -15,11 +15,17 @@ For example, a priority and a Will play tie two Wants at 4 points and win on pri
 
 Each recorded, feasible miss for the same eligible pick earns 0.25, up to 1 extra point. The planner checks up to four recent non-reserved plays, stopping at a different pick or a fulfilment. A missed meeting or an infeasible pick earns nothing. Fixed assignments contribute only their base ratings to the total.
 
+## Personal replay choices
+
+Recording a meeting removes the played title from each participant’s active ratings, including reserved players. A copy lender who played something else keeps their rating. Games stay available to other members and offers remain intact. Proposing, confirming or privately testing a plan makes no change to ratings.
+
+The member can leave the game off, restore Want or Will play immediately, or skip 1–12 full calendar months following the month of play. A 31 December play with a two-month pause returns for meetings from March onwards. The form suggests one month. Only explicit opt-in schedules a return. Before the return month the planner excludes the game for that member, even when a seat would otherwise go empty. Once eligible, it uses the usual scores and personal rotation tie-break. The schedule works without a sign-in.
+
 ## Priority rest
 
-After a person actually plays their selected game, that game's base and waiting boost rest until that person has completed four other plays. The pick stays selected and still counts as Want. The fifth subsequent allocation can apply its boost again. Playing the same game sooner restarts its rest period. During rest it earns no waiting credit. On returning to eligibility, only subsequently missed eligible opportunities can earn waiting credit.
+After a person actually plays their selected game, that game's base and waiting boost rest until that person has completed four other plays. Recording the play clears a matching star. Opting back in does not restore that star. If the member stars the game again during the rest period it counts as Want. The fifth subsequent allocation can apply its boost again. Playing the same game sooner restarts its rest period. During rest it earns no waiting credit. On returning to eligibility, only subsequently missed eligible opportunities can earn waiting credit.
 
-A recent play counts even if it was pre-arranged or the person chose that priority later. Dates passing or meetings not attended do not age the rest. A member who has not played the game still receives their own eligible priority boost: this is not a group-wide ban. Pre-arranging a willing table remains an explicit override; the automatic solver may also repeat a game when necessary to seat people.
+A recent play counts even if it was pre-arranged or the person chose that priority later. Dates passing or meetings not attended do not age the rest. A member who has not played the game still receives their own eligible priority boost. Reservations also require each player’s active consent.
 
 ## Rotation score and history scope
 
@@ -29,7 +35,7 @@ The score exposes the overall total in `preferencePoints`. The `desire` field ho
 
 ## Persistence and rollout
 
-Nothing is written during private tests. Each series starts again from the real history and carries dummy results forward only in memory. The normal workflow needs actual completed plays recorded before later live recommendations can rotate. Existing proposals and confirmed tables are not rewritten. No migration, secret, new service or billing change is required.
+Nothing is written during private tests. Each series starts again from the real history and carries dummy results forward only in memory. The normal workflow needs actual completed plays recorded before later live recommendations can rotate. Apply the additive migration `0007_replay_choices.sql` before deployment. It starts empty, leaving earlier preferences and plans untouched. Recording actual play saves the history, clears the corresponding preferences and invalidates later upcoming plans in one transaction.
 
 ## Validation
 

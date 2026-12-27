@@ -7,8 +7,9 @@ import {privateTestResponse,readPrivateInput,readOnlyDatabase,withPrivatePlanner
 const NOW=new Date('2026-11-08T01:00:00Z'), ORIGIN='https://collective.test', DATE='2026-11-22';
 const authSchema=await readFile(new URL('../migrations/0001_auth.sql',import.meta.url),'utf8');
 const appSchema=await readFile(new URL('../migrations/0002_app.sql',import.meta.url),'utf8');
+const replaySchema=await readFile(new URL('../migrations/0007_replay_choices.sql',import.meta.url),'utf8');
 function setup() {
-  const sql=new DatabaseSync(':memory:');sql.exec(authSchema+appSchema);
+  const sql=new DatabaseSync(':memory:');sql.exec(authSchema+appSchema+replaySchema);
   sql.exec('ALTER TABLE games ADD COLUMN archived_at INTEGER;CREATE TABLE meeting_exclusions(meeting_id TEXT PRIMARY KEY,removed_at INTEGER);');
   const queries=[];
   const DB={prepare(query){queries.push(query);const s=sql.prepare(query);let args=[];return {bind(...values){args=values;return this;},async first(){return s.get(...args)||null;},async all(){return {success:true,results:s.all(...args)};},async raw(){return s.all(...args);},async run(){return {success:true,meta:{changes:s.run(...args).changes}};}};},async batch(statements){sql.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.all());sql.exec('COMMIT');return out;}catch(e){sql.exec('ROLLBACK');throw e;}},exec(){throw new Error('No exec in fixture adapter');}};

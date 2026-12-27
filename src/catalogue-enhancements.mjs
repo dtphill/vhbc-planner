@@ -1,5 +1,7 @@
 import {upgradePlannerClient, upgradeCommunityClient} from './planner-client-upgrade.mjs';
-export const CATALOGUE_VERSION='1.7.0';
+import {eligibleRating} from './replay.mjs';
+import {localDate} from './calendar.mjs';
+export const CATALOGUE_VERSION='1.8.0';
 const DAY=86400000;
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow'};
 const json=(data,status=200)=>Response.json(data,{status,headers});
@@ -11,16 +13,21 @@ export function safeArtwork(value) {
 }
 // Bootstrap needs the catalogue; a saved preference needs only its affected games.
 // Ratings are unique per member/game and priority is already included in Want.
-export async function catalogueStats(env,gameIds=null){
+export async function catalogueStats(env,gameIds=null,meetingDate=null){
  const ids=gameIds===null?null:[...new Set(gameIds.filter(id=>typeof id==='string'&&id))];
  if(ids&&!ids.length)return [];
  const scope=ids?' AND g.id IN ('+ids.map(()=>'?').join(',')+')':'';
+ // A rating response has no bootstrap date. Use the next scheduled meeting
+ // already materialised by bootstrap and keep the statistics to one query.
+ const monthSql=meetingDate?'?':`substr(COALESCE((SELECT MIN(id) FROM meetings
+   WHERE id>=? AND NOT EXISTS(SELECT 1 FROM meeting_exclusions x WHERE x.meeting_id=meetings.id)),?),1,7)`;
+ const args=meetingDate?[meetingDate.slice(0,7)]:[localDate(),localDate()];
  const rows=await all(env.DB,`SELECT g.id,gm.thumbnail,
  COALESCE(SUM(CASE WHEN m.disabled=0 AND r.value='want' THEN 1 ELSE 0 END),0) AS want,
  COALESCE(SUM(CASE WHEN m.disabled=0 AND r.value='will' THEN 1 ELSE 0 END),0) AS will
  FROM games g LEFT JOIN game_metadata gm ON gm.bgg_id=g.bgg_id
- LEFT JOIN ratings r ON r.game_id=g.id LEFT JOIN members m ON m.user_id=r.user_id
- WHERE g.archived_at IS NULL${scope} GROUP BY g.id`,...(ids||[]));
+ LEFT JOIN ratings r ON r.game_id=g.id AND ${eligibleRating(monthSql)} LEFT JOIN members m ON m.user_id=r.user_id
+ WHERE g.archived_at IS NULL${scope} GROUP BY g.id`,...args,...(ids||[]));
  return rows.map(r=>({id:r.id,thumbnail:safeArtwork(r.thumbnail),interestCounts:{want:Number(r.want)||0,will:Number(r.will)||0}}));
 }
 async function signedIn(request,env,ctx,base){
@@ -119,7 +126,7 @@ export function withCatalogueEnhancements(base,assets,helpers){
    const response=await base.fetch(request,env,ctx);
    if(path==='/api/bootstrap'&&response.ok){
     const data=await response.json();
-    if(data.user){const stats=new Map((await catalogueStats(env)).map(g=>[String(g.id),g]));data.games=(data.games||[]).map(g=>({...g,...stats.get(String(g.id))}));}
+    if(data.user){const stats=new Map((await catalogueStats(env,null,data.meeting?.date)).map(g=>[String(g.id),g]));data.games=(data.games||[]).map(g=>({...g,...stats.get(String(g.id))}));}
     return json(data);
    }
    if(['/api/rating','/api/priority'].includes(path)&&request.method==='POST'&&response.ok){

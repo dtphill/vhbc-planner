@@ -1,23 +1,28 @@
-# Private consecutive meeting simulation — 1.4.3
+# Private consecutive meeting simulation — 1.8.0
 
-On **Organise → Private algorithm test → Open private test**, use **Simulate several meetings**, select 2–12 dummy meetings (default 6), then **Run dummy meetings**. The existing single-meeting private test is unchanged.
+In **Organise → Private algorithm test → Open private test**, choose **Simulate several meetings**. Pick 2–12 dummy meetings (default 6), choose what happens after each play, then select **Run dummy meetings**.
 
-Each run reads one snapshot of the next meeting's current attendees and real history. It deep-copies the input, calls the unchanged live allocator, appends a completed dummy result to the copy of each member's history, and calculates the next round using that history. It uses the same ratings, exact player counts, teaching/copy offers and attendees throughout. The first round respects existing reservations. Later rounds have no pre-arranged tables. Later dates are hypothetical fourth Sundays in successive months, not the real future meeting schedule. Their dates supply the usual meeting-specific tie-break seed.
+## Replay choices
 
-The default **Keep the same pick (live behaviour)** retains each current priority even after playing it. Playing the pick clears its waiting bonus. It scores 2 for Want until the player has completed four other plays. See the [scoring rules](rotation-policy.md). **Clear it for remaining dummy meetings** is an explicitly hypothetical alternative: it clears only fulfilled priorities in the simulation and does not invent a replacement. No real member's pick is changed.
+- **Leave the game off each player’s list** is the default. A completed play removes that game’s rating for each player at its table, including pre-arranged tables. It also clears each fulfilled priority. Other players keep their ratings and everyone can still lend a copy.
+- **All opt back in immediately** restores each player’s previous Want or Will play rating. The simulator never puts a cleared priority back or chooses a replacement.
+- **All opt back in after 1–12 months** skips that number of whole calendar months after the play. For example, a one-month pause after January skips February and restores the rating in March. The simulator honours existing scheduled returns from the live snapshot in every mode.
+- **Compare old rules** keeps ratings and priorities. After a fulfilled priority its bonus rests for four other attended plays. See the [scoring rules](rotation-policy.md).
 
-The progression grid shows each member's assignment, priority fulfilment, waiting bonus before and after each dummy play, first fulfilment and total priority plays. Expand a round for tables and **Bonus changes and priority eligibility**, including waiting credit and the separate accommodation tie-break. Bonus explanations mirror the live allocator and regression checks reconcile them with the actual solver's fairness score; they do not make allocation decisions.
+## Reading the results
 
-A round with unseated players or validation warnings stops the series. Its partial result is shown but is not added to the simulated history. An empty meeting generates no plays. This prevents treating an invalid plan as a completed meeting.
+Each run takes a fresh copy of attendance, ratings, saved pauses, history, player counts and teaching and copy offers for the next meeting. It uses the live allocator and records completed dummy plays in the copy. Reservations apply to the first meeting only. Later meetings use the fourth Sunday of successive months for dates and tie-breaks.
+
+The progression grid shows each member’s assignment, waiting bonus, replay outcome and priority fulfilment. Expand a round for its tables and **Bonus changes and priority eligibility**, including waiting credit and the separate accommodation tie-break.
+
+Unseated players or validation warnings stop the series. A partial round is shown but adds no plays to history. If players run out of rated games, try a shorter pause or immediate opt-in. An empty meeting generates no plays.
 
 ## Isolation and security
 
-`POST /api/admin/planner-series` requires the same origin and delegates authentication and current active-organiser authorisation to the existing protected private page using an internal HEAD request. It then reads the same snapshot via the existing SELECT-only D1 guard. The private-page authentication repair remains intact. Only the meeting count and a boolean clear-fulfilled option are accepted; client-supplied participants, history, roles, dates and tie-break seeds are rejected. Bodies are capped at 1 KiB.
+`POST /api/admin/planner-series` requires the same origin and checks the organiser’s current access through an internal HEAD request to the private page. It reads the snapshot via the SELECT-only D1 guard. The endpoint accepts `meetings` and an optional `replayMonths` (null or omitted for no opt-in, otherwise an integer from 0 to 12). For compatibility, `clearFulfilled` can replace `replayMonths`. False selects the old rules and true is equivalent to immediate opt-in. Client-supplied participants, history, roles, dates and tie-break seeds are rejected. Bodies are capped at 1 KiB.
 
-Simulation history lives only in the current request and the returned private page response. No plans, meetings, history, audit results, sessions, ratings, reservations or notifications are written. No result is placed in localStorage, sessionStorage or shared caches. **Clear simulation** cancels the page request and discards displayed results. Every rerun starts from real history rather than the previous simulation. The source snapshot, current allocation rules and all normal routes are unchanged. Responses are private/no-store; there is no publish button.
-
-Build entry: `src/worker-series.mjs`. No migration, secret, dependency or billing change is required.
+The simulation writes nothing to the database or browser storage. Responses are private and uncached. **Clear simulation** cancels the page request and discards the displayed results. Running the test again starts from current live data.
 
 ## Verification
 
-`node --test tests/planner-series.test.mjs` runs the portable checks in `tests/planner-series.checks.mjs` against the real allocator. The same checks can run in an isolated Cloudflare diagnostic Worker with synthetic fixtures and no production bindings. They cover history progression, repeatability, first-round equivalence, waiting/accommodation caps, clearing/retaining priorities, year transitions, reservations, stopping incomplete plans, input validation, private-only rendering and SELECT-only repeated requests. Authentication delegates to the existing private route; these tests do not substitute a new authentication implementation.
+Run `node --test tests/planner-series.test.mjs tests/rotation.test.mjs` to check the real allocator with synthetic fixtures. Tests cover replay defaults, scheduled returns, priority clearing, reservations, copy lending, year boundaries, history progression, first-round equivalence, incomplete plans, request validation and read-only access.

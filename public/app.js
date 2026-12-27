@@ -33,7 +33,9 @@ function memberName(id) { return memberById(id)?.name || 'Member no longer avail
 function prefs() { return state.data?.preferences || { ratings: {}, priorityGameId: null }; }
 function rating(id) { return prefs().ratings?.[id] || null; }
 function isAdmin() { return state.data?.user?.role === 'admin'; }
-function unratedIds() { return games().filter(g => !rating(g.id)).map(g => g.id); }
+function replayFor(id) { return state.data?.replays?.find(item => same(item.gameId, id)); }
+function isUnrated(game) { return !rating(game.id) && !replayFor(game.id); }
+function unratedIds() { return games().filter(isUnrated).map(g => g.id); }
 function currentFixedTables() { return (state.data?.fixedTables || (state.data?.plan?.tables || []).filter(t => t.fixed)).map(t => ({ gameId: t.gameId, memberIds: t.memberIds || [], teacherId: t.teacherId, copyOwnerId: t.copyOwnerId })); }
 function safeBGG(game) {
   if (Number.isSafeInteger(Number(game?.bggId)) && Number(game.bggId) > 0) return 'https://boardgamegeek.com/boardgame/' + Number(game.bggId);
@@ -73,6 +75,8 @@ async function api(path, options = {}) {
 }
 async function load() {
   state.data = await api('/api/bootstrap');
+  if (state.review.active) state.review.ids = state.review.ids.filter(id => !replayFor(id));
+  if (state.undo && (replayFor(state.undo.gameId) || replayFor(state.undo.previousPriority))) state.undo = null;
   state.meetingSchedule = isAdmin() ? await api('/api/admin/meetings') : null;
   return state.data;
 }
@@ -135,13 +139,65 @@ function resetHTML() {
   return '<section class="auth-panel"><h2>Set a new password</h2><form id="reset-form" class="form-stack"><label>New password<input type="password" name="newPassword" autocomplete="new-password" minlength="12" maxlength="128" required aria-describedby="reset-guidance"></label><p id="reset-guidance" class="mq-muted">Use at least 12 characters.</p><button type="submit" class="mq-primary">Save new password</button></form></section>';
 }
 
+function replayMonthLabel(month) {
+  return new Intl.DateTimeFormat('en-AU', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(month + '-01T00:00:00Z'));
+}
+function replayTiming(playedOn, months) {
+  // Skip whole calendar months after the play, starting on the first day to avoid end-of-month rollover.
+  const [year, month] = playedOn.split('-').map(Number);
+  const resume = new Date(Date.UTC(year, month + months, 1)).toISOString().slice(0, 7);
+  const next = state.data.meeting?.date?.slice(0, 7);
+  if (!months || resume < next) return 'Back on your list immediately.';
+  return 'Back on your list from ' + replayMonthLabel(resume) + '.';
+}
+function replayFormHTML(item) {
+  const { gameId, playedOn, rating, status } = item;
+  const months = item.months ?? 1;
+  const options = Array.from({ length: 13 }, (_, n) => {
+    const label = n === 0 ? 'No pause' : n === 1 ? '1 month' : n + ' months';
+    return '<option value="' + n + '"' + (n === months ? ' selected' : '') + '>' + label + '</option>';
+  });
+  return '<form class="replay-form" data-replay="' + esc(gameId) + '" data-played-on="' + esc(playedOn) + '" aria-label="Play ' + esc(gameName(gameId)) + ' again">' +
+    '<div class="replay-fields"><label>My preference<select name="rating"><option value="want"' + (rating === 'want' ? ' selected' : '') + '>Want</option><option value="will"' + (rating === 'will' ? ' selected' : '') + '>Will play</option></select></label>' +
+    '<label>Pause after play<select name="months">' + options.join('') + '</select></label></div>' +
+    '<p class="replay-preview" role="status">' + esc(replayTiming(playedOn, months)) + '</p>' +
+    '<div class="mq-inline">' + (status === 'off' ? '' : '<button type="submit" value="off">Keep off my list</button>') +
+    '<button type="submit" class="mq-primary" value="add">' + (status === 'paused' ? 'Save changes' : 'Add back') + '</button></div>' +
+    '<p class="replay-error" hidden></p></form>';
+}
+function replayPromptsHTML() {
+  const pending = (state.data.replays || []).filter(item => item.status === 'pending' && gameById(item.gameId));
+  if (!pending.length) return '';
+  return '<section class="mq-section replay-prompts" aria-labelledby="replay-heading"><h2 id="replay-heading">Play again?</h2>' +
+    '<p>Games you’ve played stay off your list until you add them back. Choose a pause to skip whole months after you played. You can change this later in Available games.</p>' +
+    pending.map(item => '<article class="replay-prompt"><div><h3>' + esc(gameName(item.gameId)) + '</h3><span class="mq-muted">You played on ' + esc(dateLabel(item.playedOn)) + '</span></div>' + replayFormHTML(item) + '</article>').join('') + '</section>';
+}
+function replayOptionsHTML(item) {
+  return '<details class="mq-choice replay-options"><summary>' + (item.status === 'paused' ? 'Change or end pause' : 'Play again?') + '</summary>' +
+    '<p class="mq-muted">You played on ' + esc(dateLabel(item.playedOn)) + '</p>' + replayFormHTML(item) + '</details>';
+}
+async function saveReplay(form, fd, keepOff) {
+  const { replay: gameId, playedOn } = form.dataset;
+  const months = keepOff ? null : Number(fd.get('months'));
+  const body = { gameId, playedOn, months };
+  if (!keepOff) body.rating = fd.get('rating');
+  const message = keepOff ? 'Off your list.' : replayTiming(playedOn, months);
+  const error = form.querySelector('.replay-error');
+  error.hidden = true;
+  const saved = await perform(() => post('/api/replay', body), gameName(gameId) + ' · ' + message, () => { state.undo = null; });
+  if (!saved) {
+    // On a long catalogue page the shared alert may be far above this card.
+    error.textContent = notice.textContent;
+    error.hidden = false;
+  }
+}
 function meetingHTML() {
   const coming = Boolean(state.data.attendance?.coming);
   const wantCount = Object.values(prefs().ratings || {}).filter(v => v === 'want').length;
   const willCount = Object.values(prefs().ratings || {}).filter(v => v === 'will').length;
   const attendees = members().filter(m => m.coming);
   const priority = gameById(prefs().priorityGameId);
-  return '<div class="mq-overview"><section><h2>Next meeting</h2><p class="mq-meeting-date">' + esc(meetingLabel()) + '</p><p>From 10 am.</p>' + (coming ? '<div class="mq-inline"><strong>You’re coming</strong><button type="button" class="mq-small-action" data-action="attendance" data-coming="false">I can no longer attend</button></div>' : '<button type="button" class="mq-primary" data-action="attendance" data-coming="true">I’m coming</button>') + '</section><section><h2>My preferences</h2><p>' + wantCount + ' Want · ' + willCount + ' Will play</p><div class="mq-wish"><span class="mq-muted">My current priority pick</span><br>' + (priority ? esc(priority.title) : 'None selected') + '</div><div class="mq-inline"><button type="button" class="mq-small-action" data-view="games">Edit preferences</button>' + (priority ? '<button type="button" class="mq-small-action" data-action="clear-priority">Clear priority pick</button>' : '') + '</div></section></div>' + reviewHTML() + '<section class="mq-section spaced-section"><h2>Attending</h2>' + (attendees.length ? '<ul class="name-list">' + attendees.map(m => '<li>' + esc(m.name) + '</li>').join('') + '</ul>' : '<p class="mq-muted">No attendance recorded yet.</p>') + '</section><section class="mq-section spaced-section" id="meeting-plan">' + planHTML(false) + '</section>';
+  return '<div class="mq-overview"><section><h2>Next meeting</h2><p class="mq-meeting-date">' + esc(meetingLabel()) + '</p><p>From 10 am.</p>' + (coming ? '<div class="mq-inline"><strong>You’re coming</strong><button type="button" class="mq-small-action" data-action="attendance" data-coming="false">I can no longer attend</button></div>' : '<button type="button" class="mq-primary" data-action="attendance" data-coming="true">I’m coming</button>') + '</section><section><h2>My preferences</h2><p>' + wantCount + ' Want · ' + willCount + ' Will play</p><div class="mq-wish"><span class="mq-muted">My current priority pick</span><br>' + (priority ? esc(priority.title) : 'None selected') + '</div><div class="mq-inline"><button type="button" class="mq-small-action" data-view="games">Edit preferences</button>' + (priority ? '<button type="button" class="mq-small-action" data-action="clear-priority">Clear priority pick</button>' : '') + '</div></section></div><div>' + replayPromptsHTML() + reviewHTML() + '</div><section class="mq-section spaced-section"><h2>Attending</h2>' + (attendees.length ? '<ul class="name-list">' + attendees.map(m => '<li>' + esc(m.name) + '</li>').join('') + '</ul>' : '<p class="mq-muted">No attendance recorded yet.</p>') + '</section><section class="mq-section spaced-section" id="meeting-plan">' + planHTML(false) + '</section>';
 }
 function beginReview() {
   const returnView = state.view === 'games' ? 'games' : 'meeting';
@@ -193,15 +249,25 @@ function offersHTML(game, expanded = false) {
 }
 function filteredGames() {
   const q = state.query.trim().toLocaleLowerCase();
-  return games().filter(g => (!q || g.title.toLocaleLowerCase().includes(q)) && (state.filter === 'all' || (state.filter === 'new' ? !rating(g.id) : rating(g.id) === state.filter)));
+  return games().filter(g => {
+    if (q && !g.title.toLocaleLowerCase().includes(q)) return false;
+    if (state.filter === 'new') return isUnrated(g);
+    if (state.filter === 'replays') return Boolean(replayFor(g.id));
+    return state.filter === 'all' || rating(g.id) === state.filter;
+  });
 }
 function gameCardsHTML() {
   const list = filteredGames();
   if (!list.length) return '<p class="empty-state">' + (games().length ? 'No games match this view.' : 'No games have been added yet.') + '</p>';
-  return '<div class="mq-shelf">' + list.map(g => '<article class="mq-game" id="game-' + esc(g.id) + '"><div class="mq-badge">' + (same(prefs().priorityGameId, g.id) ? 'My current priority pick' : { want: 'Want to play', will: 'Will play', pass: 'Passed' }[rating(g.id)] || 'Unrated') + '</div><h3>' + esc(g.title) + '</h3><div class="mq-muted">' + bggLink(g) + '</div>' + offersHTML(g) + preferenceHTML(g) + '<button type="button" class="mq-small-action offer-edit" data-offer="' + esc(g.id) + '">My copy and teaching details</button></article>').join('') + '</div>';
+  return '<div class="mq-shelf">' + list.map(g => {
+    const replay = replayFor(g.id);
+    const badge = replay ? (replay.status === 'paused' ? 'Paused until ' + replayMonthLabel(replay.resumeMonth) : 'Off my list')
+      : same(prefs().priorityGameId, g.id) ? 'My current priority pick' : { want: 'Want to play', will: 'Will play', pass: 'Passed' }[rating(g.id)] || 'Unrated';
+    return '<article class="mq-game" id="game-' + esc(g.id) + '"' + (replay ? ' data-replay-status="' + esc(replay.status) + '"' : '') + '><div class="mq-badge">' + esc(badge) + '</div><h3>' + esc(g.title) + '</h3><div class="mq-muted">' + bggLink(g) + '</div>' + offersHTML(g) + (replay ? replayOptionsHTML(replay) : preferenceHTML(g)) + '<button type="button" class="mq-small-action offer-edit" data-offer="' + esc(g.id) + '">My copy and teaching details</button></article>';
+  }).join('') + '</div>';
 }
 function gamesHTML() {
-  return '<div class="heading-row"><h2>Available games</h2><button type="button" data-view="add">Add a game</button></div><label class="search-label" for="catalogue-search">Find a game<input id="catalogue-search" type="search" value="' + esc(state.query) + '" placeholder="Game title" autocomplete="off"></label><div class="mq-tools filter-tools" role="group" aria-label="Filter games">' + [['all', 'All games'], ['new', 'Unrated'], ['want', 'Want'], ['will', 'Will play'], ['pass', 'Passed']].map(([id, label]) => '<button type="button" data-filter="' + id + '" aria-pressed="' + (state.filter === id) + '">' + label + '</button>').join('') + '</div><div id="game-list">' + gameCardsHTML() + '</div>';
+  return '<div class="heading-row"><h2>Available games</h2><button type="button" data-view="add">Add a game</button></div><label class="search-label" for="catalogue-search">Find a game<input id="catalogue-search" type="search" value="' + esc(state.query) + '" placeholder="Game title" autocomplete="off"></label><div class="mq-tools filter-tools" role="group" aria-label="Filter games">' + [['all', 'All games'], ['new', 'Unrated'], ['want', 'Want'], ['will', 'Will play'], ['pass', 'Passed'], ['replays', 'Paused or off']].map(([id, label]) => '<button type="button" data-filter="' + id + '" aria-pressed="' + (state.filter === id) + '">' + label + '</button>').join('') + '</div><div id="game-list">' + gameCardsHTML() + '</div>';
 }
 
 function countsHTML(selected, group = 'game') {
@@ -290,7 +356,7 @@ function priorMeetingHTML() {
     html += '<div class="prior-plan"><h3>' + esc(dateLabel(prior.meeting?.date)) + '</h3>' + planHTML(true, plan, prior.meeting);
     if (plan?.tables?.length && prior.meeting?.status !== 'completed') {
       if (!plan.locked) html += '<p>Check this saved arrangement before confirming it.</p><button type="button" data-action="lock-prior"' + ((plan.unassignedMemberIds || []).length ? ' disabled' : '') + '>Confirm these tables</button>';
-      else html += '<p>Record this meeting only if the displayed tables match what was actually played.</p><label class="mq-checkbox"><input id="confirm-prior-played" type="checkbox"' + (state.priorConfirmed ? ' checked' : '') + '>These tables match what was actually played.</label><button type="button" class="mq-primary" data-action="complete-prior"' + (!state.priorConfirmed ? ' disabled' : '') + '>Record this completed meeting</button>';
+      else html += '<p>Record this meeting only if the displayed tables match what was actually played.</p><label class="mq-checkbox"><input id="confirm-prior-played" type="checkbox"' + (state.priorConfirmed ? ' checked' : '') + '>These tables match what was actually played.</label><p>Recording removes each played game from its players’ preferences and clears any matching priority. They can add it back now or after a pause.</p><button type="button" class="mq-primary" data-action="complete-prior"' + (!state.priorConfirmed ? ' disabled' : '') + '>Record this completed meeting</button>';
     }
     html += '</div>';
   }
@@ -310,7 +376,7 @@ function organiseHTML() {
   const plan = state.data.plan;
   const fixed = currentFixedTables();
   const complete = state.data.meeting?.status === 'completed';
-  return meetingManagementHTML() + '<div class="heading-row"><h2>Organise the meeting</h2><span class="mq-muted">' + esc(meetingLabel()) + '</span></div><div class="mq-inline admin-actions"><button type="button" class="mq-primary" data-action="recommend"' + (complete ? ' disabled' : '') + '>Recommend tables</button>' + (plan?.tables?.length && !plan.locked ? '<button type="button" data-action="lock-plan"' + ((plan.unassignedMemberIds || []).length ? ' disabled' : '') + '>Confirm these tables</button>' : '') + '</div>' + planHTML(true) + '<section class="mq-section spaced-section"><h2>Pre-arranged tables</h2>' + (fixed.length ? '<ul class="fixed-list">' + fixed.map((table, index) => '<li><div><strong>' + esc(gameName(table.gameId)) + '</strong><p class="mq-muted">' + table.memberIds.map(id => esc(memberName(id))).join(', ') + '</p></div><button type="button" class="mq-small-action" data-remove-fixed="' + index + '">Remove reservation</button></li>').join('') + '</ul>' : '<p class="mq-muted">No pre-arranged tables.</p>') + (!complete ? '<details class="organiser-details"><summary>Reserve an agreed table</summary><div id="fixed-form-container">' + fixedFormHTML() + '</div></details>' : '') + '</section>' + (plan?.locked && !complete ? '<section class="mq-section spaced-section"><h2>Record the meeting</h2><p>Check the tables above against what was actually played. If they differ, update the arrangements before recording the meeting.</p><label class="mq-checkbox"><input id="confirm-played" type="checkbox"' + (state.completionConfirmed ? ' checked' : '') + '>These tables match what was actually played.</label><button type="button" class="mq-primary" data-action="complete-meeting"' + (!state.completionConfirmed ? ' disabled' : '') + '>Record completed meeting</button></section>' : '') + priorMeetingHTML() + '<section class="mq-section spaced-section"><h2>Invite a member</h2><form id="invite-form" class="form-stack compact-form"><label>Email address<input name="email" type="email" required autocomplete="off" maxlength="254"></label><label>Name <span class="mq-muted">Optional</span><input name="name" maxlength="60" autocomplete="off"></label><button type="submit">Create invitation link</button></form></section><section class="mq-section spaced-section"><h2>Password recovery</h2><form id="admin-reset-form" class="form-stack compact-form"><label>Member<select name="userId" required><option value="">Choose a member</option>' + members().map(m => '<option value="' + esc(m.id) + '">' + esc(m.name) + '</option>').join('') + '</select></label><button type="submit">Create private reset link</button></form></section>' + privateLinkHTML();
+  return meetingManagementHTML() + '<div class="heading-row"><h2>Organise the meeting</h2><span class="mq-muted">' + esc(meetingLabel()) + '</span></div><div class="mq-inline admin-actions"><button type="button" class="mq-primary" data-action="recommend"' + (complete ? ' disabled' : '') + '>Recommend tables</button>' + (plan?.tables?.length && !plan.locked ? '<button type="button" data-action="lock-plan"' + ((plan.unassignedMemberIds || []).length ? ' disabled' : '') + '>Confirm these tables</button>' : '') + '</div>' + planHTML(true) + '<section class="mq-section spaced-section"><h2>Pre-arranged tables</h2>' + (fixed.length ? '<ul class="fixed-list">' + fixed.map((table, index) => '<li><div><strong>' + esc(gameName(table.gameId)) + '</strong><p class="mq-muted">' + table.memberIds.map(id => esc(memberName(id))).join(', ') + '</p></div><button type="button" class="mq-small-action" data-remove-fixed="' + index + '">Remove reservation</button></li>').join('') + '</ul>' : '<p class="mq-muted">No pre-arranged tables.</p>') + (!complete ? '<details class="organiser-details"><summary>Reserve an agreed table</summary><div id="fixed-form-container">' + fixedFormHTML() + '</div></details>' : '') + '</section>' + (plan?.locked && !complete ? '<section class="mq-section spaced-section"><h2>Record the meeting</h2><p>Check the tables above against what was actually played. If they differ, update the arrangements before recording the meeting.</p><label class="mq-checkbox"><input id="confirm-played" type="checkbox"' + (state.completionConfirmed ? ' checked' : '') + '>These tables match what was actually played.</label><p>Recording removes each played game from its players’ preferences and clears any matching priority. They can add it back now or after a pause.</p><button type="button" class="mq-primary" data-action="complete-meeting"' + (!state.completionConfirmed ? ' disabled' : '') + '>Record completed meeting</button></section>' : '') + priorMeetingHTML() + '<section class="mq-section spaced-section"><h2>Invite a member</h2><form id="invite-form" class="form-stack compact-form"><label>Email address<input name="email" type="email" required autocomplete="off" maxlength="254"></label><label>Name <span class="mq-muted">Optional</span><input name="name" maxlength="60" autocomplete="off"></label><button type="submit">Create invitation link</button></form></section><section class="mq-section spaced-section"><h2>Password recovery</h2><form id="admin-reset-form" class="form-stack compact-form"><label>Member<select name="userId" required><option value="">Choose a member</option>' + members().map(m => '<option value="' + esc(m.id) + '">' + esc(m.name) + '</option>').join('') + '</select></label><button type="submit">Create private reset link</button></form></section>' + privateLinkHTML();
 }
 function historyHTML() {
   const items = state.data.history || [];
@@ -461,7 +527,11 @@ root.addEventListener('input', event => {
 });
 root.addEventListener('change', event => {
   const el = event.target;
-  if (el.id === 'fixed-game') { state.fixedGameId = el.value; state.fixedMembers = []; document.getElementById('fixed-form-container').innerHTML = fixedFormHTML(); }
+  if (el.name === 'months' && el.form?.matches('.replay-form')) {
+    const form = el.form;
+    form.querySelector('.replay-preview').textContent = replayTiming(form.dataset.playedOn, Number(el.value));
+    if (replayFor(form.dataset.replay)?.status === 'paused') form.querySelector('[value="add"]').textContent = el.value === '0' ? 'End pause' : 'Save changes';
+  } else if (el.id === 'fixed-game') { state.fixedGameId = el.value; state.fixedMembers = []; document.getElementById('fixed-form-container').innerHTML = fixedFormHTML(); }
   else if (el.name === 'memberIds' && el.closest('#fixed-form')) {
     state.fixedMembers = Array.from(new FormData(el.closest('form')).getAll('memberIds'));
     document.getElementById('fixed-form-container').innerHTML = fixedFormHTML();
@@ -476,6 +546,10 @@ root.addEventListener('submit', async event => {
   if (state.busy) return;
   const fd = new FormData(form);
   clearError();
+  if (form.matches('.replay-form')) {
+    if (event.submitter) await saveReplay(form, fd, event.submitter.value === 'off');
+    return;
+  }
   switch (form.id) {
     case 'sign-in-form': await perform(() => post('/api/auth/sign-in/email', { email: String(fd.get('email')).trim(), password: fd.get('password') }), 'Signed in.'); break;
     case 'register-form':

@@ -13,6 +13,7 @@ function setup() {
   sqlite.exec(`CREATE TABLE meetings(id TEXT PRIMARY KEY,status TEXT,revision INTEGER,fixed_json TEXT,plan_json TEXT,updated_at INTEGER);
 CREATE TABLE meeting_exclusions(meeting_id TEXT PRIMARY KEY);
 CREATE TABLE audit_log(id TEXT PRIMARY KEY,actor_id TEXT,action TEXT,meeting_id TEXT,created_at INTEGER);
+CREATE TABLE replay_choices(user_id TEXT,game_id TEXT,resume_month TEXT);
 CREATE TABLE ratings(user_id TEXT,game_id TEXT,value TEXT);`);
   const f=fixture();
   sqlite.prepare('INSERT INTO meetings VALUES (?,?,?,?,?,?)').run(f.data.meeting.date,'open',0,'[]','{"tables":[]}',0);
@@ -43,3 +44,11 @@ test('confirmed, recorded or removed meetings cannot be changed',async()=>{const
 test('repeated submission cannot add the same table twice',async()=>{const f=setup();assert.equal((await f.call()).status,200);assert.equal((await f.call()).status,409);assert.equal(JSON.parse(f.sqlite.prepare('SELECT fixed_json FROM meetings').get().fixed_json).length,1);f.sqlite.close();});
 test('optimistic lock also catches a concurrent write during validation',async()=>{const f=setup();const batch=f.DB.batch.bind(f.DB);f.DB.batch=async list=>{f.sqlite.exec('UPDATE meetings SET revision=revision+1');return batch(list);};assert.equal((await f.call()).status,409);assert.equal(f.sqlite.prepare('SELECT fixed_json FROM meetings').get().fixed_json,'[]');assert.equal(f.sqlite.prepare('SELECT count(*) n FROM audit_log').get().n,0);f.sqlite.close();});
 test('markup loads same-origin assets and preserves existing security policy',async()=>{const base={async fetch(){return new Response('<html><head></head><body>Existing planner</body></html>',{headers:{'Content-Type':'text/html','Content-Security-Policy':"script-src 'self';"}});}};const app=withPrearrangedTables(base,{javascript:'client',css:'style'});const r=await app.fetch(new Request(origin),{},{});assert.equal(r.headers.get('Content-Security-Policy'),"script-src 'self';");const text=await r.text();assert.ok(text.includes('Existing planner'));assert.ok(text.includes('/media/prearranged.js?v=1.3.1'));assert.ok(text.includes('/media/prearranged.css?v=1.3.1'));});
+
+test('an opt-in is valid for reservations only from its scheduled return month', async()=>{
+  const s=setup();
+  s.sqlite.prepare("INSERT INTO replay_choices VALUES ('b','g','2030-02')").run();
+  assert.equal((await s.call()).status,422);
+  s.sqlite.prepare("UPDATE replay_choices SET resume_month='2030-01'").run();
+  assert.equal((await s.call()).status,200);
+});

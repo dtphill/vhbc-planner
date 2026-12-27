@@ -15,8 +15,9 @@ A private monthly game planner for the Collective. Members keep their game prefe
 3. Star one game as **My current priority pick**. This can be a first play or a replay. Choosing a new priority moves the star; the previous game's Want rating remains.
 4. Confirm **I'm coming** for each meeting. Saved ratings carry forward, so there is no monthly catalogue to rate again.
 5. Check the confirmed table and any teaching or copy commitment. Update attendance or preferences if circumstances change.
+6. Once the organiser records your play, that game comes off your list. Under **Next meeting → Play again?**, keep it off, or choose Want or Will play and add it back. Choose **No pause** for immediate return or skip 1–12 whole months after the month of play. A one-month pause after January skips February and returns the game in March. Manage choices in **Available games → Paused or off**.
 
-The priority stays selected until changed or cleared. Playing it resets its waiting credit. The star stays in place and scores as a normal Want until you complete four other plays.
+Playing your priority clears its star and waiting credit. Returning the game puts only the chosen rating back. If you star it again, its bonus rests until you have played four other games. Your other ratings, copy and teaching offers are unchanged.
 
 ### Adding games and offers
 
